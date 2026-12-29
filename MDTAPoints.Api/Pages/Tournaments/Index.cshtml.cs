@@ -24,7 +24,7 @@ public class IndexModel : PageModel
     public async Task OnGetAsync(string? message)
     {
         Message = message;
-        Tournaments = await _database.ListTournamentsAsync(HttpContext.RequestAborted);
+        Tournaments = await ListVisibleAsync();
         if (User.Identity?.IsAuthenticated == true)
         {
             NamesToReview = await _database.PossibleNameCountsAsync(HttpContext.RequestAborted);
@@ -33,7 +33,14 @@ public class IndexModel : PageModel
 
     public async Task<IActionResult> OnGetExportAsync()
     {
-        var tournaments = await _database.ListTournamentsAsync(HttpContext.RequestAborted);
+        var tournaments = await ListVisibleAsync();
         return File(ExcelExports.Tournaments(tournaments), ExcelExports.ContentType, "mdta-tournaments.xlsx");
+    }
+
+    // Visitors see a tournament only after it is published.
+    private async Task<IReadOnlyList<TournamentListItem>> ListVisibleAsync()
+    {
+        var tournaments = await _database.ListTournamentsAsync(HttpContext.RequestAborted);
+        return User.Identity?.IsAuthenticated == true ? tournaments : tournaments.Where(item => item.IsPublished).ToList();
     }
 }

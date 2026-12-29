@@ -290,6 +290,10 @@ public class StandingsCalculatorTests
 
         Assert.Equal("Class of 2027", rows.Single(row => row.Name == "Senior").AwardNote);
         Assert.Equal("Class of 2028", rows.Single(row => row.Name == "Junior").AwardNote);
+
+        var shownToVisitors = rows.Select(row => row.WithoutGraduationYear()).ToList();
+        Assert.All(shownToVisitors, row => Assert.Null(row.Grade));
+        Assert.All(shownToVisitors, row => Assert.Equal("Graduation year", row.AwardNote));
     }
 
     [Fact]

@@ -1,7 +1,9 @@
+using System.Security.Claims;
 using MDTAPoints.Api.Data;
 using MDTAPoints.Api.Services;
 using MDTAPoints.Core;
 using MDTAPoints.Tabroom;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Http.Features;
 
@@ -21,6 +23,17 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
         options.ExpireTimeSpan = TimeSpan.FromHours(8);
         options.SlidingExpiration = true;
+        options.Events.OnValidatePrincipal = async context =>
+        {
+            // A removed user is signed out on the next request instead of when the cookie expires.
+            var database = context.HttpContext.RequestServices.GetRequiredService<CupDatabase>();
+            if (!int.TryParse(context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)
+                || !await database.UserExistsAsync(userId, context.HttpContext.RequestAborted))
+            {
+                context.RejectPrincipal();
+                await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            }
+        };
     });
 builder.Services.AddAuthorization();
 builder.Services.Configure<FormOptions>(options =>
@@ -28,6 +41,7 @@ builder.Services.Configure<FormOptions>(options =>
     // A review posts a field for every place, note, elim count, and competitor.
     options.ValueCountLimit = 50000;
 });
+builder.Services.AddSingleton(new LoginThrottle(TimeProvider.System));
 builder.Services.AddSingleton<SchemaMigrator>();
 builder.Services.AddScoped<CupDatabase>();
 builder.Services.AddSingleton(new TabroomCredentials
@@ -72,7 +86,7 @@ app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapGet("/api/standings/individuals", async (string? eventKind, int? season, CupDatabase database, CancellationToken cancellationToken) =>
+app.MapGet("/api/standings/individuals", async (string? eventKind, int? season, ClaimsPrincipal user, CupDatabase database, CancellationToken cancellationToken) =>
 {
     var chosen = await database.ChooseSeasonAsync(season, cancellationToken);
     var standings = StandingsCalculator.Calculate(await database.LoadSeasonAsync(chosen.Season, cancellationToken));
@@ -80,6 +94,11 @@ app.MapGet("/api/standings/individuals", async (string? eventKind, int? season, 
     if (Enum.TryParse<EventKind>(eventKind, true, out var kind))
     {
         rows = rows.Where(row => row.Event == kind);
+    }
+
+    if (user.Identity?.IsAuthenticated != true)
+    {
+        rows = rows.Select(row => row.WithoutGraduationYear());
     }
 
     return Results.Ok(rows);

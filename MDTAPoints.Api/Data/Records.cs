@@ -17,6 +17,7 @@ public sealed class TournamentListItem
     public string Kind { get; init; } = "";
     public string Status { get; init; } = "";
     public bool InState { get; init; }
+    public bool IsPublished => Status == "Published";
 }
 
 public sealed class CompetitorRow
@@ -77,6 +78,7 @@ public sealed class TournamentDetail
     public string Kind { get; init; } = "";
     public string Status { get; init; } = "";
     public string? SkippedSummary { get; init; }
+    public bool IsPublished => Status == "Published";
     public List<EventRow> Events { get; init; } = new();
 }
 

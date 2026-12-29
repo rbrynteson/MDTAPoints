@@ -7,6 +7,7 @@ namespace MDTAPoints.Api.Data;
 public sealed partial class CupDatabase
 {
     private static readonly PasswordHasher<string> Passwords = new();
+    private static readonly string UnknownUserHash = Passwords.HashPassword("", Guid.NewGuid().ToString());
     private readonly string _connectionString;
 
     public CupDatabase(IConfiguration configuration)
@@ -35,17 +36,25 @@ public sealed partial class CupDatabase
         await InsertUserAsync(connection, null, username.Trim(), username.Trim(), password, cancellationToken);
     }
 
-    public async Task<AppUser?> AuthenticateAsync(string username, string password, CancellationToken cancellationToken)
+    public async Task<AppUser?> FindUserAsync(string username, CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(cancellationToken);
-        var user = await FindUserAsync(connection, username, cancellationToken);
-        if (user is null)
-        {
-            return null;
-        }
+        return await FindUserAsync(connection, username, cancellationToken);
+    }
 
-        var result = Passwords.VerifyHashedPassword(user.Username, user.PasswordHash, password);
-        return result == PasswordVerificationResult.Failed ? null : user;
+    /// <summary>Checks a password. An unknown user takes as long as a real one, so the time does not show which usernames exist.</summary>
+    public static bool PasswordMatches(AppUser? user, string password)
+    {
+        var result = Passwords.VerifyHashedPassword(user?.Username ?? "", user?.PasswordHash ?? UnknownUserHash, password);
+        return user is not null && result != PasswordVerificationResult.Failed;
+    }
+
+    public async Task<bool> UserExistsAsync(int id, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = new SqlCommand("SELECT 1 FROM dbo.Users WHERE Id = @Id", connection);
+        command.Parameters.AddWithValue("@Id", id);
+        return await command.ExecuteScalarAsync(cancellationToken) is not null;
     }
 
     public async Task<IReadOnlyList<AppUser>> ListUsersAsync(CancellationToken cancellationToken)
