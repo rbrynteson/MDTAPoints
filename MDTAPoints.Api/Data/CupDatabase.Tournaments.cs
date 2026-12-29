@@ -118,7 +118,7 @@ public sealed partial class CupDatabase
 
         var events = new Dictionary<int, EventRow>();
         await using (var command = new SqlCommand("""
-            SELECT Id, Name, EventKind, SchoolCount, EntryCount, BreaksToOctosOrDeeper, HasFinalSession, HasSemis, IsHouse, CountedDivision
+            SELECT Id, Name, EventKind, SchoolCount, EntryCount, BreaksToOctosOrDeeper, HasFinalSession, HasSemis, IsHouse, CountedDivision, Division
             FROM dbo.Events WHERE TournamentId = @Id ORDER BY Name
             """, connection))
         {
@@ -137,7 +137,8 @@ public sealed partial class CupDatabase
                     HasFinalSession = reader.GetBoolean(6),
                     HasSemis = reader.GetBoolean(7),
                     IsHouse = reader.GetBoolean(8),
-                    CountedDivision = reader.GetBoolean(9)
+                    CountedDivision = reader.GetBoolean(9),
+                    Division = reader.GetString(10)
                 };
                 events.Add(row.Id, row);
             }
@@ -286,13 +287,21 @@ public sealed partial class CupDatabase
     public async Task ReclassifyStoredDivisionsAsync(CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(cancellationToken);
-        var rows = new List<(int Id, string Name, string Division, bool Counted)>();
-        await using (var command = new SqlCommand("SELECT Id, Name, Division, CountedDivision FROM dbo.Events", connection))
+        var rows = new List<(int Id, string Name, string Division, bool Counted, string? Level)>();
+        await using (var command = new SqlCommand("""
+            SELECT e.Id, e.Name, e.Division, e.CountedDivision,
+                   JSON_VALUE(CASE WHEN ISJSON(sheet.Json) = 1 THEN sheet.Json END, '$[0].Event.level')
+            FROM dbo.Events e
+            CROSS APPLY (
+                -- An event read from several sheets stores them one per line. The level is the same on each.
+                SELECT CASE WHEN ISJSON(e.RawJson) = 1 THEN e.RawJson
+                            ELSE LEFT(e.RawJson, CHARINDEX(NCHAR(10), e.RawJson + NCHAR(10)) - 1) END AS Json) sheet
+            """, connection))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
             while (await reader.ReadAsync(cancellationToken))
             {
-                rows.Add((reader.GetInt32(0), reader.GetString(1), reader.GetString(2), reader.GetBoolean(3)));
+                rows.Add((reader.GetInt32(0), reader.GetString(1), reader.GetString(2), reader.GetBoolean(3), reader.IsDBNull(4) ? null : reader.GetString(4)));
             }
         }
 
@@ -304,7 +313,8 @@ public sealed partial class CupDatabase
                 continue;
             }
 
-            var division = EventClassifier.ClassifyDivision(row.Name);
+            // Some JV events say so only in the level Tabroom posts, not in the name.
+            var division = EventClassifier.ClassifyDivision(row.Name, row.Level);
             var counted = division == Division.Varsity && row.Counted;
             var label = division.ToString();
             if (label == row.Division && counted == row.Counted)
@@ -324,6 +334,7 @@ public sealed partial class CupDatabase
 
     public async Task<int> CreateManualAsync(string name, DateOnly start, string? state, string kind, CancellationToken cancellationToken)
     {
+        var tournamentKind = EnumNames.Read<TournamentKind>(kind, "tournament type");
         var stateCode = string.IsNullOrWhiteSpace(state) ? null : state.Trim();
         await using var connection = await OpenAsync(cancellationToken);
         await using var command = new SqlCommand("""
@@ -335,7 +346,7 @@ public sealed partial class CupDatabase
         command.Parameters.AddWithValue("@StartDate", start.ToDateTime(TimeOnly.MinValue));
         command.Parameters.AddWithValue("@State", (object?)stateCode ?? DBNull.Value);
         command.Parameters.AddWithValue("@InState", string.Equals(stateCode, "MN", StringComparison.OrdinalIgnoreCase));
-        command.Parameters.AddWithValue("@Kind", kind);
+        command.Parameters.AddWithValue("@Kind", tournamentKind.ToString());
         return (int)(await command.ExecuteScalarAsync(cancellationToken) ?? 0);
     }
 
@@ -353,6 +364,7 @@ public sealed partial class CupDatabase
         bool qualified,
         CancellationToken cancellationToken)
     {
+        eventKind = EnumNames.Read<EventKind>(eventKind, "event type").ToString();
         await using var connection = await OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
         var eventId = await FindOrCreateEventAsync(connection, transaction, tournamentId, eventKind, eventName, cancellationToken);
@@ -373,10 +385,10 @@ public sealed partial class CupDatabase
     {
         await using var connection = await OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
-        if (Enum.TryParse<TournamentKind>(update.Kind, out _))
+        if (EnumNames.TryRead<TournamentKind>(update.Kind, out var kind))
         {
             await using var command = new SqlCommand("UPDATE dbo.Tournaments SET Kind = @Kind WHERE Id = @Id", connection, transaction);
-            command.Parameters.AddWithValue("@Kind", update.Kind);
+            command.Parameters.AddWithValue("@Kind", kind.ToString());
             command.Parameters.AddWithValue("@Id", tournamentId);
             await command.ExecuteNonQueryAsync(cancellationToken);
         }

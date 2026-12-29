@@ -88,7 +88,7 @@ public static class EventClassifier
             return TournamentKind.Section;
         }
 
-        if (words.Contains("festival") || words.Contains("mshsl") || words.Contains("state"))
+        if (words.Contains("festival") || words.Contains("mshsl") || NamesStateTournament(tournamentName))
         {
             return TournamentKind.State;
         }
@@ -101,8 +101,30 @@ public static class EventClassifier
         return TournamentKind.Invitational;
     }
 
-    private static HashSet<string> Words(string text) =>
+    // Words that show "State" is part of a college's name, or that the meet is an invitational there.
+    private static readonly HashSet<string> CollegeWords = new(StringComparer.Ordinal)
+    {
+        "university", "univ", "college", "campus", "invitational", "invite", "mankato", "moorhead"
+    };
+
+    // Words that can come before "State" in the name of the State tournament. "Winona State" is a school.
+    private static readonly HashSet<string> StateLeads = new(StringComparer.Ordinal)
+    {
+        "the", "mn", "minnesota", "mdta", "debate", "congress", "congressional", "classic", "policy", "speech",
+        "forum", "pf", "douglas", "ld", "school", "hs", "a", "aa"
+    };
+
+    private static bool NamesStateTournament(string tournamentName)
+    {
+        var words = WordList(tournamentName);
+        return !words.Any(CollegeWords.Contains)
+            && words.Where((word, index) => word == "state"
+                && (index == 0 || StateLeads.Contains(words[index - 1]) || words[index - 1].All(char.IsDigit))).Any();
+    }
+
+    private static HashSet<string> Words(string text) => WordList(text).ToHashSet(StringComparer.Ordinal);
+
+    private static string[] WordList(string text) =>
         text.ToLowerInvariant()
-            .Split(new[] { ' ', '(', ')', '/', '-', ',' }, StringSplitOptions.RemoveEmptyEntries)
-            .ToHashSet(StringComparer.Ordinal);
+            .Split(new[] { ' ', '(', ')', '/', '-', ',' }, StringSplitOptions.RemoveEmptyEntries);
 }

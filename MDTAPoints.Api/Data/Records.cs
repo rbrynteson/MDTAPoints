@@ -62,6 +62,7 @@ public sealed class EventRow
     public bool HasSemis { get; init; }
     public bool IsHouse { get; init; }
     public bool CountedDivision { get; init; }
+    public string Division { get; init; } = "";
     public List<EntryRow> Entries { get; init; } = new();
 }
 

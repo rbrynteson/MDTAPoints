@@ -131,8 +131,20 @@ adminApi.MapPost("/imports/tabroom", async (TabroomImportRequest request, Tabroo
         return Results.BadRequest(new { error = "Choose at least one event." });
     }
 
-    var outcome = await imports.ImportAsync(request.TournamentId, request.EventIds, cancellationToken);
-    return Results.Ok(outcome);
+    try
+    {
+        var outcome = await imports.ImportAsync(request.TournamentId, request.EventIds, cancellationToken);
+        return Results.Ok(outcome);
+    }
+    catch (InvalidOperationException ex)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
+    catch (Exception ex) when (ex is TabroomAuthException || TabroomFailure.Matches(ex))
+    {
+        var error = ex is TabroomAuthException ? ex.Message : TabroomFailure.Describe(ex, "Tabroom did not return that tournament.");
+        return Results.Json(new { error }, statusCode: StatusCodes.Status502BadGateway);
+    }
 });
 adminApi.MapPost("/imports/{id:int}/publish", async (int id, CupDatabase database, CancellationToken cancellationToken) =>
 {
@@ -148,8 +160,15 @@ adminApi.MapPost("/imports/{id:int}/publish", async (int id, CupDatabase databas
 });
 adminApi.MapPost("/tournaments", async (CreateTournamentRequest request, CupDatabase database, CancellationToken cancellationToken) =>
 {
-    var id = await database.CreateManualAsync(request.Name, request.StartDate, request.State, request.Kind, cancellationToken);
-    return Results.Ok(new { id });
+    try
+    {
+        var id = await database.CreateManualAsync(request.Name, request.StartDate, request.State, request.Kind, cancellationToken);
+        return Results.Ok(new { id });
+    }
+    catch (InvalidOperationException ex)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
 });
 adminApi.MapPost("/tournaments/{id:int}/entries", async (int id, CreateEntryRequest request, CupDatabase database, CancellationToken cancellationToken) =>
 {
@@ -165,9 +184,16 @@ adminApi.MapPost("/tournaments/{id:int}/entries", async (int id, CreateEntryRequ
 });
 adminApi.MapPatch("/tournaments/{id:int}", async (int id, PatchTournamentRequest request, CupDatabase database, CancellationToken cancellationToken) =>
 {
-    var update = new ReviewUpdate { Kind = request.Kind ?? TournamentKind.Invitational.ToString() };
-    await database.SaveReviewAsync(id, update, cancellationToken);
-    return Results.Ok();
+    try
+    {
+        var kind = EnumNames.Read<TournamentKind>(request.Kind, "tournament type");
+        await database.SaveReviewAsync(id, new ReviewUpdate { Kind = kind.ToString() }, cancellationToken);
+        return Results.Ok();
+    }
+    catch (InvalidOperationException ex)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
 });
 adminApi.MapPatch("/students/{id:int}", async (int id, PatchStudentRequest request, CupDatabase database, CancellationToken cancellationToken) =>
 {
