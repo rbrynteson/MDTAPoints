@@ -11,6 +11,7 @@ Create these in one resource group. This repository does not create them.
 - Web App settings:
   - `ConnectionStrings__Cup` — the SQL connection string
   - `Admin__Username` and `Admin__Password` — the first account, created only when the user table is empty
+  - `Tabroom__Username` and `Tabroom__Password` — a Tabroom account that can open results. Import uses it to get a session cookie. The password is not written to the database. Leaving these blank shows a sign-in form on the import page instead.
 
 Allow Azure services through the SQL firewall. Later users are added from the Users page after login.
 
@@ -24,13 +25,15 @@ dotnet run --project MDTAPoints.Api
 
 Open the standings at the site root. Log in to import a Tabroom tournament id, confirm any close names, and publish. Publish stays blocked while a name is still a possible match.
 
+Standings, analytics, state qualifier marks, and head-to-head results are kept by season, July 1 through June 30. Earlier seasons stay available from the season links.
+
 ## Score one tournament from the console
 
 ```bash
 dotnet run --project MDTAPoints -- score 41328
 ```
 
-That prints Cup points for the varsity and open debate events at that tournament. The season, name links, and award standings are kept by the web app.
+Set `TABROOM_USERNAME` and `TABROOM_PASSWORD` first. Tabroom now requires that account before it will return results. The command prints Cup points for the varsity and open debate events at that tournament. The season, name links, and award standings are kept by the web app.
 
 ## Publish to the Web App
 

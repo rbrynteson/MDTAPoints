@@ -57,7 +57,7 @@ public class ExcelExportTests
             Id = 4,
             DisplayName = "Ada Lovelace",
             SchoolName = "Edina",
-            Grade = 12,
+            Grade = 2027,
             ManualEvents = new HashSet<string> { nameof(EventKind.LincolnDouglas) },
             SectionEvents = new HashSet<string> { nameof(EventKind.LincolnDouglas), nameof(EventKind.Policy) }
         };
@@ -71,7 +71,7 @@ public class ExcelExportTests
         Assert.Equal("Yes", students.Cell(2, headers.IndexOf("Lincoln-Douglas manual") + 1).GetString());
         Assert.Equal("Yes", students.Cell(2, headers.IndexOf("Policy section") + 1).GetString());
         Assert.Equal("", students.Cell(2, headers.IndexOf("Policy manual") + 1).GetString());
-        Assert.Equal(12, students.Cell(2, 4).GetValue<int>());
+        Assert.Equal(2027, students.Cell(2, 4).GetValue<int>());
 
         var matches = workbook.Worksheet("Head-to-head");
         Assert.Equal("Grace Hopper", matches.Cell(2, 4).GetString());

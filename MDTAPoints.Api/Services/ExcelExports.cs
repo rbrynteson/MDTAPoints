@@ -40,7 +40,7 @@ public static class ExcelExports
     {
         using var workbook = new XLWorkbook();
         var events = EventOrder();
-        var headers = new List<string> { "Id", "Student", "School", "Grade" };
+        var headers = new List<string> { "Id", "Student", "School", "Graduation year" };
         foreach (var kind in events)
         {
             var label = EventKindLabels.Display(kind);
@@ -346,9 +346,13 @@ public static class ExcelExports
             {
                 sheet.Cell(row, column).Value = "Not eligible";
             }
-            else if (standing.AwardRank is int rank)
+            else if (standing.AwardRank is int rank && string.IsNullOrEmpty(standing.AwardNote))
             {
                 sheet.Cell(row, column).Value = rank;
+            }
+            else if (standing.AwardRank is int notedRank)
+            {
+                sheet.Cell(row, column).Value = notedRank + " — " + standing.AwardNote;
             }
 
             column++;
@@ -488,7 +492,7 @@ public static class ExcelExports
         {
             sheet.Column(column).Width = sheet.Cell(1, column).GetString() switch
             {
-                "Award" or "Place" or "Id" or "Grade" or "Points" or "Elim wins" or "Winner id" or "Loser id" => 12,
+                "Award" or "Place" or "Id" or "Graduation year" or "Points" or "Elim wins" or "Winner id" or "Loser id" => 16,
                 "Tournaments" or "Type" or "Status" or "Date" => 16,
                 "Sites" => 42,
                 "Student" or "School" or "Name" or "Entry" or "Username" or "Winner" or "Loser" => 28,

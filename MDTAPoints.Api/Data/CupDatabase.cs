@@ -81,16 +81,44 @@ public sealed partial class CupDatabase
         return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
 
-    public async Task<SeasonInput> LoadSeasonAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<int>> ListPublishedSeasonsAsync(CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(cancellationToken);
-        var entries = await LoadEntriesAsync(connection, cancellationToken);
-        var qualifications = await LoadQualificationsAsync(connection, cancellationToken);
-        var headToHead = await LoadHeadToHeadAsync(connection, cancellationToken);
+        await using var command = new SqlCommand("SELECT DISTINCT StartDate FROM dbo.Tournaments WHERE Status = N'Published'", connection);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var seasons = new HashSet<int>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            seasons.Add(CupSeason.For(DateOnly.FromDateTime(reader.GetDateTime(0))));
+        }
+
+        return seasons.OrderByDescending(season => season).ToList();
+    }
+
+    public async Task<SeasonChoice> ChooseSeasonAsync(int? requested, CancellationToken cancellationToken)
+    {
+        var published = await ListPublishedSeasonsAsync(cancellationToken);
+        var season = CupSeason.Choose(requested, published, DateOnly.FromDateTime(DateTime.UtcNow));
+        return new SeasonChoice(season, published.Append(season).Distinct().OrderByDescending(item => item).ToList());
+    }
+
+    private static void AddSeasonRange(SqlCommand command, int season)
+    {
+        command.Parameters.AddWithValue("@SeasonStart", CupSeason.Start(season).ToDateTime(TimeOnly.MinValue));
+        command.Parameters.AddWithValue("@SeasonEnd", CupSeason.End(season).ToDateTime(TimeOnly.MinValue));
+        command.Parameters.AddWithValue("@Season", season);
+    }
+
+    public async Task<SeasonInput> LoadSeasonAsync(int season, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        var entries = await LoadEntriesAsync(connection, season, cancellationToken);
+        var qualifications = await LoadQualificationsAsync(connection, season, cancellationToken);
+        var headToHead = await LoadHeadToHeadAsync(connection, season, cancellationToken);
         return new SeasonInput(entries, qualifications, headToHead);
     }
 
-    public async Task<IReadOnlyList<StudentAdminRow>> ListStudentsAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<StudentAdminRow>> ListStudentsAsync(int season, CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(cancellationToken);
         var students = new List<StudentAdminRow>();
@@ -115,11 +143,11 @@ public sealed partial class CupDatabase
             }
         }
 
-        await FillQualificationsAsync(connection, students, cancellationToken);
+        await FillQualificationsAsync(connection, season, students, cancellationToken);
         return students;
     }
 
-    public async Task UpdateStudentAsync(int id, int? grade, IReadOnlyCollection<string> manualEvents, CancellationToken cancellationToken)
+    public async Task UpdateStudentAsync(int id, int season, int? grade, IReadOnlyCollection<string> manualEvents, CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
@@ -130,19 +158,21 @@ public sealed partial class CupDatabase
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        await using (var clear = new SqlCommand("DELETE FROM dbo.StudentQualifications WHERE StudentId = @Id", connection, transaction))
+        await using (var clear = new SqlCommand("DELETE FROM dbo.StudentQualifications WHERE StudentId = @Id AND SeasonYear = @Season", connection, transaction))
         {
             clear.Parameters.AddWithValue("@Id", id);
+            clear.Parameters.AddWithValue("@Season", season);
             await clear.ExecuteNonQueryAsync(cancellationToken);
         }
 
         foreach (var eventKind in manualEvents.Distinct(StringComparer.Ordinal))
         {
             await using var insert = new SqlCommand(
-                "INSERT INTO dbo.StudentQualifications (StudentId, EventKind, QualifiedToState) VALUES (@Id, @EventKind, 1)",
+                "INSERT INTO dbo.StudentQualifications (StudentId, SeasonYear, EventKind, QualifiedToState) VALUES (@Id, @Season, @EventKind, 1)",
                 connection,
                 transaction);
             insert.Parameters.AddWithValue("@Id", id);
+            insert.Parameters.AddWithValue("@Season", season);
             insert.Parameters.AddWithValue("@EventKind", eventKind);
             await insert.ExecuteNonQueryAsync(cancellationToken);
         }
@@ -150,18 +180,54 @@ public sealed partial class CupDatabase
         await transaction.CommitAsync(cancellationToken);
     }
 
-    public async Task<IReadOnlyList<HeadToHeadRow>> ListHeadToHeadAsync(CancellationToken cancellationToken)
+    public async Task<bool> UpdateStudentProfileAsync(int id, string displayName, int? graduationYear, CancellationToken cancellationToken)
+    {
+        var name = displayName.Trim();
+        var normalized = NameNormalizer.Normalize(name);
+        if (normalized.Length == 0)
+        {
+            return false;
+        }
+
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = new SqlCommand("""
+            SET XACT_ABORT ON;
+            BEGIN TRANSACTION;
+            -- Tabroom keeps posting the old name, so it has to stay linked to this student.
+            INSERT INTO dbo.StudentAliases (StudentId, NormalizedName)
+            SELECT s.Id, s.NormalizedName
+            FROM dbo.Students s
+            WHERE s.Id = @Id AND s.NormalizedName <> @Normalized
+              AND NOT EXISTS (SELECT 1 FROM dbo.StudentAliases a WHERE a.StudentId = s.Id AND a.NormalizedName = s.NormalizedName);
+            UPDATE dbo.Students
+            SET DisplayName = @Name, NormalizedName = @Normalized, Grade = @Grade
+            WHERE Id = @Id;
+            SELECT @@ROWCOUNT;
+            COMMIT TRANSACTION;
+            """, connection);
+        command.Parameters.AddWithValue("@Id", id);
+        command.Parameters.AddWithValue("@Name", name);
+        command.Parameters.AddWithValue("@Normalized", normalized);
+        command.Parameters.AddWithValue("@Grade", (object?)graduationYear ?? DBNull.Value);
+        return await command.ExecuteScalarAsync(cancellationToken) is 1;
+    }
+
+    public async Task<IReadOnlyList<HeadToHeadRow>> ListHeadToHeadAsync(int season, CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT h.WinnerStudentId, h.LoserStudentId, w.DisplayName, l.DisplayName
+            SELECT h.WinnerStudentId, h.LoserStudentId, w.DisplayName, l.DisplayName, ws.Name, ls.Name
             FROM dbo.HeadToHead h
             INNER JOIN dbo.Students w ON w.Id = h.WinnerStudentId
             INNER JOIN dbo.Students l ON l.Id = h.LoserStudentId
+            INNER JOIN dbo.Schools ws ON ws.Id = w.SchoolId
+            INNER JOIN dbo.Schools ls ON ls.Id = l.SchoolId
+            WHERE h.SeasonYear = @Season
             ORDER BY w.DisplayName, l.DisplayName
             """;
         await using var connection = await OpenAsync(cancellationToken);
         var rows = new List<HeadToHeadRow>();
         await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Season", season);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
@@ -170,14 +236,16 @@ public sealed partial class CupDatabase
                 WinnerStudentId = reader.GetInt32(0),
                 LoserStudentId = reader.GetInt32(1),
                 WinnerName = reader.GetString(2),
-                LoserName = reader.GetString(3)
+                LoserName = reader.GetString(3),
+                WinnerSchool = reader.GetString(4),
+                LoserSchool = reader.GetString(5)
             });
         }
 
         return rows;
     }
 
-    public async Task AddHeadToHeadAsync(int winnerId, int loserId, CancellationToken cancellationToken)
+    public async Task AddHeadToHeadAsync(int season, int winnerId, int loserId, CancellationToken cancellationToken)
     {
         if (winnerId == loserId)
         {
@@ -185,28 +253,30 @@ public sealed partial class CupDatabase
         }
 
         const string sql = """
-            IF NOT EXISTS (SELECT 1 FROM dbo.HeadToHead WHERE WinnerStudentId = @Winner AND LoserStudentId = @Loser)
-            INSERT INTO dbo.HeadToHead (WinnerStudentId, LoserStudentId) VALUES (@Winner, @Loser)
+            IF NOT EXISTS (SELECT 1 FROM dbo.HeadToHead WHERE SeasonYear = @Season AND WinnerStudentId = @Winner AND LoserStudentId = @Loser)
+            INSERT INTO dbo.HeadToHead (SeasonYear, WinnerStudentId, LoserStudentId) VALUES (@Season, @Winner, @Loser)
             """;
         await using var connection = await OpenAsync(cancellationToken);
         await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Season", season);
         command.Parameters.AddWithValue("@Winner", winnerId);
         command.Parameters.AddWithValue("@Loser", loserId);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    public async Task DeleteHeadToHeadAsync(int winnerId, int loserId, CancellationToken cancellationToken)
+    public async Task DeleteHeadToHeadAsync(int season, int winnerId, int loserId, CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(cancellationToken);
         await using var command = new SqlCommand(
-            "DELETE FROM dbo.HeadToHead WHERE WinnerStudentId = @Winner AND LoserStudentId = @Loser",
+            "DELETE FROM dbo.HeadToHead WHERE SeasonYear = @Season AND WinnerStudentId = @Winner AND LoserStudentId = @Loser",
             connection);
+        command.Parameters.AddWithValue("@Season", season);
         command.Parameters.AddWithValue("@Winner", winnerId);
         command.Parameters.AddWithValue("@Loser", loserId);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    private async Task<List<SeasonEntry>> LoadEntriesAsync(SqlConnection connection, CancellationToken cancellationToken)
+    private async Task<List<SeasonEntry>> LoadEntriesAsync(SqlConnection connection, int season, CancellationToken cancellationToken)
     {
         const string sql = """
             SELECT t.Id, t.Name, t.StartDate, t.InState, t.Kind,
@@ -223,11 +293,13 @@ public sealed partial class CupDatabase
             INNER JOIN dbo.Students st ON st.Id = c.StudentId
             INNER JOIN dbo.Schools ss ON ss.Id = st.SchoolId
             WHERE t.Status = N'Published' AND e.CountedDivision = 1
+              AND t.StartDate BETWEEN @SeasonStart AND @SeasonEnd
               AND s.ExcludeFromStats = 0 AND ss.ExcludeFromStats = 0
             ORDER BY en.Id, c.Id
             """;
         var grouped = new Dictionary<int, MutableEntry>();
         await using var command = new SqlCommand(sql, connection);
+        AddSeasonRange(command, season);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
@@ -249,7 +321,7 @@ public sealed partial class CupDatabase
         return grouped.Values.Select(entry => entry.ToSeason()).ToList();
     }
 
-    private static async Task<List<ManualQualification>> LoadQualificationsAsync(SqlConnection connection, CancellationToken cancellationToken)
+    private static async Task<List<ManualQualification>> LoadQualificationsAsync(SqlConnection connection, int season, CancellationToken cancellationToken)
     {
         const string sql = """
             SELECT c.StudentId, e.EventKind
@@ -258,11 +330,13 @@ public sealed partial class CupDatabase
             INNER JOIN dbo.Tournaments t ON t.Id = e.TournamentId
             INNER JOIN dbo.EntryCompetitors c ON c.EntryId = en.Id
             WHERE t.Status = N'Published' AND t.Kind = N'Section' AND en.QualifiedToState = 1 AND c.StudentId IS NOT NULL
+              AND t.StartDate BETWEEN @SeasonStart AND @SeasonEnd
             UNION
-            SELECT StudentId, EventKind FROM dbo.StudentQualifications WHERE QualifiedToState = 1
+            SELECT StudentId, EventKind FROM dbo.StudentQualifications WHERE QualifiedToState = 1 AND SeasonYear = @Season
             """;
         var results = new List<ManualQualification>();
         await using var command = new SqlCommand(sql, connection);
+        AddSeasonRange(command, season);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
@@ -275,10 +349,11 @@ public sealed partial class CupDatabase
         return results;
     }
 
-    private static async Task<List<HeadToHeadResult>> LoadHeadToHeadAsync(SqlConnection connection, CancellationToken cancellationToken)
+    private static async Task<List<HeadToHeadResult>> LoadHeadToHeadAsync(SqlConnection connection, int season, CancellationToken cancellationToken)
     {
         var results = new List<HeadToHeadResult>();
-        await using var command = new SqlCommand("SELECT WinnerStudentId, LoserStudentId FROM dbo.HeadToHead", connection);
+        await using var command = new SqlCommand("SELECT WinnerStudentId, LoserStudentId FROM dbo.HeadToHead WHERE SeasonYear = @Season", connection);
+        command.Parameters.AddWithValue("@Season", season);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
@@ -288,13 +363,14 @@ public sealed partial class CupDatabase
         return results;
     }
 
-    private static async Task FillQualificationsAsync(SqlConnection connection, List<StudentAdminRow> students, CancellationToken cancellationToken)
+    private static async Task FillQualificationsAsync(SqlConnection connection, int season, List<StudentAdminRow> students, CancellationToken cancellationToken)
     {
         var byId = students.ToDictionary(student => student.Id);
-        const string manual = "SELECT StudentId, EventKind FROM dbo.StudentQualifications WHERE QualifiedToState = 1";
+        const string manual = "SELECT StudentId, EventKind FROM dbo.StudentQualifications WHERE QualifiedToState = 1 AND SeasonYear = @Season";
         await using (var command = new SqlCommand(manual, connection))
-        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
+            command.Parameters.AddWithValue("@Season", season);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
                 if (byId.TryGetValue(reader.GetInt32(0), out var student))
@@ -311,8 +387,10 @@ public sealed partial class CupDatabase
             INNER JOIN dbo.Tournaments t ON t.Id = e.TournamentId
             INNER JOIN dbo.EntryCompetitors c ON c.EntryId = en.Id
             WHERE t.Status = N'Published' AND t.Kind = N'Section' AND en.QualifiedToState = 1 AND c.StudentId IS NOT NULL
+              AND t.StartDate BETWEEN @SeasonStart AND @SeasonEnd
             """;
         await using var sectionCommand = new SqlCommand(section, connection);
+        AddSeasonRange(sectionCommand, season);
         await using var sectionReader = await sectionCommand.ExecuteReaderAsync(cancellationToken);
         while (await sectionReader.ReadAsync(cancellationToken))
         {

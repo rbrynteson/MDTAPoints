@@ -45,6 +45,34 @@ public class NameLinkerTests
     }
 
     [Fact]
+    public void A_new_name_is_checked_again_before_publishing()
+    {
+        var exact = NameLinker.Recheck("Matthew Bartley", "edina", null, School);
+        var close = NameLinker.Recheck("Matt Bartley", "edina", null, School);
+        var unknown = NameLinker.Recheck("Sunny Baldwin", "edina", null, School);
+
+        Assert.Equal(LinkStatus.Linked, exact.Status);
+        Assert.Equal("1", exact.StudentId);
+        Assert.Equal(LinkStatus.Possible, close.Status);
+        Assert.Equal(LinkStatus.New, unknown.Status);
+    }
+
+    [Fact]
+    public void A_student_turned_down_in_review_is_not_linked_when_publishing()
+    {
+        var sameName = NameLinker.Recheck("Matthew Bartley", "edina", "1", School);
+        var addedSince = NameLinker.Recheck(
+            "Matt Bartley",
+            "edina",
+            "1",
+            School.Append(new KnownStudent("3", "edina", "matt bartley", Array.Empty<string>())));
+
+        Assert.Equal(LinkStatus.New, sameName.Status);
+        Assert.Equal(LinkStatus.Linked, addedSince.Status);
+        Assert.Equal("3", addedSince.StudentId);
+    }
+
+    [Fact]
     public void Last_comma_first_normalizes_to_the_same_name()
     {
         Assert.Equal("matthew bartley", NameNormalizer.Normalize("Bartley, Matthew"));

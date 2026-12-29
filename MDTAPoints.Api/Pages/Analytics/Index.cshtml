@@ -5,9 +5,9 @@
 }
 
 <div class="table-head">
-    <h1>Analytics</h1>
+    <h1>Analytics, @CupSeason.Label(Model.Season)</h1>
     <div class="table-tools">
-        <a class="excel" asp-page="/Analytics/Index" asp-page-handler="Export" asp-route-divisions="@(Model.AllDivisions ? "all" : null)" title="Download Excel" aria-label="Download analytics as Excel">
+        <a class="excel" asp-page="/Analytics/Index" asp-page-handler="Export" asp-route-divisions="@(Model.AllDivisions ? "all" : null)" asp-route-season="@Model.Season" title="Download Excel" aria-label="Download analytics as Excel">
             <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
                 <rect width="24" height="24" rx="4" fill="#217346" />
                 <path fill="#fff" d="M6.6 6.4h3.2l2.2 3.5 2.2-3.5h3.2L13.4 12l4.1 5.6h-3.3l-2.2-3.4-2.2 3.4H6.5L10.6 12z" />
@@ -15,9 +15,18 @@
         </a>
     </div>
 </div>
+@if (Model.Seasons.Count > 1)
+{
+    <nav class="filters" aria-label="Season">
+        @foreach (var season in Model.Seasons)
+        {
+            <a class="@(season == Model.Season ? "current" : null)" asp-page="/Analytics/Index" asp-route-divisions="@(Model.AllDivisions ? "all" : null)" asp-route-season="@season">@CupSeason.Label(season)</a>
+        }
+    </nav>
+}
 <nav class="filters">
-    <a class="@(!Model.AllDivisions ? "current" : null)" asp-page="/Analytics/Index">Varsity only</a>
-    <a class="@(Model.AllDivisions ? "current" : null)" asp-page="/Analytics/Index" asp-route-divisions="all">All divisions</a>
+    <a class="@(!Model.AllDivisions ? "current" : null)" asp-page="/Analytics/Index" asp-route-season="@Model.Season">Varsity only</a>
+    <a class="@(Model.AllDivisions ? "current" : null)" asp-page="/Analytics/Index" asp-route-divisions="all" asp-route-season="@Model.Season">All divisions</a>
 </nav>
 <p class="muted">Published tournaments, @(Model.AllDivisions ? "varsity, JV, and novice" : "varsity and open divisions"). Lincoln-Douglas and Congressional Debate count each student once. Classic, Public Forum, and Policy count each entry once, so a team that stays together is one entry across the season. A school total adds those counts. Schools removed from stats are left out. Standings stay varsity only.</p>
 

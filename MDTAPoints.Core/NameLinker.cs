@@ -80,6 +80,23 @@ public static class NameLinker
         }
     }
 
+    /// <summary>
+    /// Checks a name marked New again at publish time, because another tournament may have added the student since the import.
+    /// A student who was already offered for this name and turned down is not offered again.
+    /// </summary>
+    public static LinkDecision Recheck(string rawName, string schoolId, string? declinedStudentId, IEnumerable<KnownStudent> students)
+    {
+        if (declinedStudentId is null)
+        {
+            return Classify(rawName, schoolId, students);
+        }
+
+        var decision = Classify(rawName, schoolId, students.Where(student => student.Id != declinedStudentId));
+        return decision.Status == LinkStatus.Linked
+            ? decision
+            : new LinkDecision(LinkStatus.New, null, declinedStudentId);
+    }
+
     public static bool CanPublish(IEnumerable<LinkStatus> statuses) =>
         statuses.All(status => status != LinkStatus.Possible);
 

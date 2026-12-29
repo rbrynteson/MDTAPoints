@@ -19,10 +19,23 @@
 @if (tournament is null)
 {
     <p class="muted">Enter the tournament id, such as 40756 for the Minnetonka Skipper Spooktacular or 41328 for the Eden Prairie Eagle Invitational. On the classic site that id is the tourn_id. The last number in a beta results link, such as 468748 in /invite/minnetonka2/results/468748, is one event's result set, not the tournament.</p>
-    <form method="post" asp-page-handler="Find" class="stack">
-        <label>Tabroom tournament id <input asp-for="TournamentId" type="number" min="1" required /></label>
-        <button type="submit">Show events</button>
-    </form>
+    @if (Model.ShowTabroomSignIn)
+    {
+        <form method="post" asp-page-handler="Connect" class="stack">
+            <p class="muted">Tabroom requires a signed-in account before it will return results. Use an account that can open the results page. The password is sent once to open a session and is not saved.</p>
+            <label>Tabroom email <input asp-for="TabroomUsername" type="text" autocomplete="username" required /></label>
+            <label>Tabroom password <input asp-for="TabroomPassword" type="password" autocomplete="current-password" required /></label>
+            <label>Tabroom tournament id <input asp-for="TournamentId" type="number" min="1" /></label>
+            <button type="submit">Sign in and show events</button>
+        </form>
+    }
+    else
+    {
+        <form method="post" asp-page-handler="Find" class="stack">
+            <label>Tabroom tournament id <input asp-for="TournamentId" type="number" min="1" required /></label>
+            <button type="submit">Show events</button>
+        </form>
+    }
 }
 else
 {

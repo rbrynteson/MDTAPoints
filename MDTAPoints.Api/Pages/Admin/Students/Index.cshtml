@@ -12,66 +12,214 @@
     };
 }
 
-<h1>Students</h1>
-<p class="muted">Grade and a manual state-qualifier mark are tie-break and bonus fields. Section imports can also mark a qualifier.</p>
-<p><a class="button" asp-page-handler="Export">Export to Excel</a></p>
+<div class="table-head">
+    <h1>Students, @CupSeason.Label(Model.Season)</h1>
+    <div class="table-tools">
+        <input type="search" data-filter="students" value="@Model.Search" placeholder="Student or school" aria-label="Search students by student or school" />
+        <a class="excel" asp-page="/Admin/Students/Index" asp-page-handler="Export" asp-route-season="@Model.Season" title="Download Excel" aria-label="Download students as Excel">
+            <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+                <rect width="24" height="24" rx="4" fill="#217346" />
+                <path fill="#fff" d="M6.6 6.4h3.2l2.2 3.5 2.2-3.5h3.2L13.4 12l4.1 5.6h-3.3l-2.2-3.4-2.2 3.4H6.5L10.6 12z" />
+            </svg>
+        </a>
+    </div>
+</div>
+@if (Model.Seasons.Count > 1)
+{
+    <nav class="filters" aria-label="Season">
+        @foreach (var season in Model.Seasons)
+        {
+            <a class="@(season == Model.Season ? "current" : null)" asp-page="/Admin/Students/Index" asp-route-season="@season">@CupSeason.Label(season)</a>
+        }
+    </nav>
+}
+<p class="muted">State qualifier marks and head-to-head results apply only to the @CupSeason.Label(Model.Season) season. Use this page when a tie depends on something the tournament results do not record. Enter the graduation year, such as 2027. An earlier year is a senior and ranks ahead. Check an event to mark a state qualifier by hand; that mark also adds one point. A qualifier already imported from a section is labeled “section” and should be left as it is.</p>
 @if (!string.IsNullOrEmpty(Model.Message))
 {
     <p>@Model.Message</p>
 }
 
-<h2>Head-to-head</h2>
-<form method="post" asp-page-handler="HeadToHead" class="stack">
-    <label>Winner student id <input name="winnerId" type="number" required /></label>
-    <label>Loser student id <input name="loserId" type="number" required /></label>
-    <button type="submit">Add result</button>
-</form>
-<ul>
-@foreach (var result in Model.HeadToHead)
-{
-    <li>
-        @result.WinnerName beat @result.LoserName
-        <form method="post" asp-page-handler="DeleteHeadToHead" class="stack">
-            <input type="hidden" name="winnerId" value="@result.WinnerStudentId" />
-            <input type="hidden" name="loserId" value="@result.LoserStudentId" />
-            <button type="submit">Remove</button>
-        </form>
-    </li>
-}
-</ul>
-
-<table>
+<table data-table="students">
     <thead>
-        <tr><th>Id</th><th>Student</th><th>School</th><th>Grade</th><th>State qualifier</th><th></th></tr>
+        <tr><th>Student</th><th>School</th><th>Graduation year</th><th>State qualifier</th><th></th></tr>
     </thead>
     <tbody>
     @foreach (var student in Model.Students)
     {
-        <tr>
-            <td>@student.Id</td>
+        <tr data-search="@student.DisplayName @student.SchoolName">
             <td>@student.DisplayName</td>
             <td>@student.SchoolName</td>
-            <td colspan="3">
-                <form method="post" asp-page-handler="Save" class="stack">
+            <td>
+                <form id="student-@student.Id" method="post" asp-page-handler="Save" data-student>
                     <input type="hidden" name="id" value="@student.Id" />
-                    <input name="grade" type="number" min="9" max="12" value="@student.Grade" />
-                    @foreach (var kind in events)
-                    {
-                        var manual = student.ManualEvents.Contains(kind.ToString());
-                        var section = student.SectionEvents.Contains(kind.ToString());
-                        <label>
-                            <input type="checkbox" name="qualified" value="@kind" checked="@manual" />
-                            @EventKindLabels.Display(kind)
-                            @if (section)
-                            {
-                                <span class="muted">(section)</span>
-                            }
-                        </label>
-                    }
-                    <button type="submit">Save</button>
+                    <input type="hidden" name="q" value="@Model.Search" /><input type="hidden" name="season" value="@Model.Season" />
+                    <input name="grade" type="number" min="2020" max="2040" value="@IndexModel.GraduationYear(student.Grade)" placeholder="2027" aria-label="Graduation year for @student.DisplayName" />
                 </form>
             </td>
+            <td>
+                <div class="checks">
+                @foreach (var kind in events)
+                {
+                    var manual = student.ManualEvents.Contains(kind.ToString());
+                    var section = student.SectionEvents.Contains(kind.ToString());
+                    <label>
+                        <input type="checkbox" name="qualified" value="@kind" checked="@manual" form="student-@student.Id" />
+                        @EventKindLabels.Display(kind)
+                        @if (section)
+                        {
+                            <span class="muted">(section)</span>
+                        }
+                    </label>
+                }
+                </div>
+            </td>
+            <td><button type="submit" form="student-@student.Id">Save</button></td>
         </tr>
     }
     </tbody>
 </table>
+<p class="muted filter-empty" data-empty="students" hidden>No matching students or schools.</p>
+
+<h2>Head-to-head</h2>
+<p class="muted">Head-to-head is only for a tie between exactly two students who still match on points, state qualification, and graduation year. Record which of those two beat the other. It is not used for a tie of three or more, and it is not used when graduation year, the number of tournaments, or average place already separates them.</p>
+<form method="post" asp-page-handler="HeadToHead" class="stack" data-head-to-head>
+    <input type="hidden" name="q" value="@Model.Search" /><input type="hidden" name="season" value="@Model.Season" />
+    <label>Winner
+        <input type="search" data-picker="winner" placeholder="Student or school" autocomplete="off" aria-label="Search for the winner" />
+        <input type="hidden" name="winnerId" />
+    </label>
+    <label>Loser
+        <input type="search" data-picker="loser" placeholder="Student or school" autocomplete="off" aria-label="Search for the loser" />
+        <input type="hidden" name="loserId" />
+    </label>
+    <button type="submit">Record result</button>
+</form>
+@if (Model.HeadToHead.Count == 0)
+{
+    <p class="muted">No head-to-head results yet.</p>
+}
+else
+{
+    <ul class="head-to-head">
+    @foreach (var result in Model.HeadToHead)
+    {
+        <li>
+            <span>@result.WinnerName, @result.WinnerSchool beat @result.LoserName, @result.LoserSchool</span>
+            <form method="post" asp-page-handler="DeleteHeadToHead">
+                <input type="hidden" name="q" value="@Model.Search" /><input type="hidden" name="season" value="@Model.Season" />
+                <input type="hidden" name="winnerId" value="@result.WinnerStudentId" />
+                <input type="hidden" name="loserId" value="@result.LoserStudentId" />
+                <button type="submit">Remove</button>
+            </form>
+        </li>
+    }
+    </ul>
+}
+
+<script id="student-index" type="application/json">
+@Html.Raw(Model.StudentIndexJson)
+</script>
+<script>
+    document.querySelectorAll("[data-filter]").forEach(function (input) {
+        var table = document.querySelector('table[data-table="' + input.dataset.filter + '"]');
+        var empty = document.querySelector('[data-empty="' + input.dataset.filter + '"]');
+        if (!table || !table.tBodies[0]) {
+            return;
+        }
+        var rows = Array.prototype.slice.call(table.tBodies[0].rows);
+        function apply() {
+            var terms = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+            var shown = 0;
+            rows.forEach(function (row) {
+                var haystack = (row.dataset.search || "").toLowerCase();
+                var match = terms.every(function (term) { return haystack.indexOf(term) !== -1; });
+                row.hidden = !match;
+                if (match) {
+                    shown++;
+                }
+            });
+            if (empty) {
+                empty.hidden = terms.length === 0 || shown > 0;
+            }
+        }
+        input.addEventListener("input", function () {
+            document.querySelectorAll("input[name=q]").forEach(function (field) {
+                field.value = input.value;
+            });
+            apply();
+        });
+        apply();
+    });
+
+    var students = JSON.parse(document.getElementById("student-index").textContent || "[]");
+    document.querySelectorAll("[data-picker]").forEach(function (input) {
+        var hidden = input.parentElement.querySelector("input[type=hidden]");
+        var list = document.createElement("ul");
+        var chosen = null;
+        list.className = "picker-list";
+        list.hidden = true;
+        input.parentElement.classList.add("picker");
+        input.parentElement.appendChild(list);
+
+        function label(student) {
+            return student.name + ", " + student.school;
+        }
+
+        function choose(student) {
+            chosen = student;
+            hidden.value = student.id;
+            input.value = label(student);
+            list.hidden = true;
+        }
+
+        function render() {
+            var terms = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+            list.innerHTML = "";
+            if (chosen && input.value === label(chosen)) {
+                hidden.value = chosen.id;
+                list.hidden = true;
+                return;
+            }
+            chosen = null;
+            hidden.value = "";
+            if (terms.length === 0) {
+                list.hidden = true;
+                return;
+            }
+            var matches = students.filter(function (student) {
+                var haystack = (student.name + " " + student.school).toLowerCase();
+                return terms.every(function (term) { return haystack.indexOf(term) !== -1; });
+            }).slice(0, 8);
+            matches.forEach(function (student) {
+                var item = document.createElement("li");
+                var button = document.createElement("button");
+                button.type = "button";
+                button.className = "picker-option";
+                button.textContent = student.name + ", " + student.school;
+                button.addEventListener("click", function () { choose(student); });
+                item.appendChild(button);
+                list.appendChild(item);
+            });
+            list.hidden = matches.length === 0;
+        }
+
+        input.addEventListener("input", render);
+        input.addEventListener("focus", render);
+    });
+
+    var headToHead = document.querySelector("[data-head-to-head]");
+    if (headToHead) {
+        headToHead.addEventListener("submit", function (event) {
+            var winner = headToHead.querySelector("[name=winnerId]");
+            var loser = headToHead.querySelector("[name=loserId]");
+            [winner, loser].forEach(function (field, index) {
+                var box = headToHead.querySelectorAll("[data-picker]")[index];
+                box.setCustomValidity(field.value ? "" : "Choose a student from the list.");
+            });
+            if (!winner.value || !loser.value) {
+                event.preventDefault();
+                headToHead.reportValidity();
+            }
+        });
+    }
+</script>
