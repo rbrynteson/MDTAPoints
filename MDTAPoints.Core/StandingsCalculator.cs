@@ -272,7 +272,7 @@ public static class StandingsCalculator
 
         if (row.Grade != other.Grade)
         {
-            return row.Grade is int year ? "Class of " + year : "Graduation year not recorded";
+            return row.Grade is int year ? IndividualStanding.ClassNote + year : IndividualStanding.NoGraduationYearNote;
         }
 
         var decided = CompareHeadToHead(row, other, TieSize(group, row), headToHead);

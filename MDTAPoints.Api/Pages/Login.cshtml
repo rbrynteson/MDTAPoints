@@ -10,7 +10,7 @@
     <p class="error">@Model.Error</p>
 }
 <form method="post" class="stack">
-    <label>Username <input asp-for="Username" autocomplete="username" /></label>
-    <label>Password <input asp-for="Password" type="password" autocomplete="current-password" /></label>
+    <label>Username <input asp-for="Username" autocomplete="username" maxlength="100" required /></label>
+    <label>Password <input asp-for="Password" type="password" autocomplete="current-password" required /></label>
     <button type="submit">Log in</button>
 </form>

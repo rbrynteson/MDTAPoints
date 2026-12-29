@@ -93,7 +93,20 @@ public sealed record IndividualStanding(
     double AveragePlace,
     int? AwardRank,
     IReadOnlyList<PointLine> Lines,
-    string? AwardNote = null);
+    string? AwardNote = null)
+{
+    public const string ClassNote = "Class of ";
+    public const string NoGraduationYearNote = "Graduation year not recorded";
+
+    /// <summary>The standing shown to visitors who are not signed in. It says graduation year decided a tie without giving the year.</summary>
+    public IndividualStanding WithoutGraduationYear() => this with
+    {
+        Grade = null,
+        AwardNote = AwardNote is not null && (AwardNote.StartsWith(ClassNote, StringComparison.Ordinal) || AwardNote == NoGraduationYearNote)
+            ? "Graduation year"
+            : AwardNote
+    };
+}
 
 public sealed record TeamStanding(
     string SchoolId,

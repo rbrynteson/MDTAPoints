@@ -45,8 +45,9 @@ public class ResultsModel : PageModel
     private async Task<bool> LoadAsync(int id, int? eventId)
     {
         Tournament = await _database.GetTournamentAsync(id, HttpContext.RequestAborted);
-        if (Tournament is null)
+        if (Tournament is null || (!Tournament.IsPublished && User.Identity?.IsAuthenticated != true))
         {
+            Tournament = null;
             return false;
         }
 

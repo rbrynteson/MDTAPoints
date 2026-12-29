@@ -40,7 +40,7 @@ public class IndexModel : PageModel
         }
 
         await ChooseSeasonAsync(season);
-        var standings = StandingsCalculator.Calculate(await _database.LoadSeasonAsync(Season, HttpContext.RequestAborted));
+        var standings = await LoadStandingsAsync();
         Individuals = standings.Individuals.Where(row => row.Event == Event).ToList();
         Teams = standings.Teams.Where(row => row.Event == Event).OrderBy(row => row.Rank).ToList();
     }
@@ -82,7 +82,7 @@ public class IndexModel : PageModel
         }
 
         await ChooseSeasonAsync(season);
-        var standings = StandingsCalculator.Calculate(await _database.LoadSeasonAsync(Season, HttpContext.RequestAborted));
+        var standings = await LoadStandingsAsync();
         var individuals = all
             ? standings.Individuals.OrderBy(row => EventIndex(row.Event)).ToList()
             : standings.Individuals.Where(row => row.Event == Event).ToList();
@@ -104,6 +104,14 @@ public class IndexModel : PageModel
             _ => $"mdta-cup-{slug}.xlsx"
         };
         return File(bytes, ExcelExports.ContentType, fileName);
+    }
+
+    private async Task<SeasonStandings> LoadStandingsAsync()
+    {
+        var standings = StandingsCalculator.Calculate(await _database.LoadSeasonAsync(Season, HttpContext.RequestAborted));
+        return User.Identity?.IsAuthenticated == true
+            ? standings
+            : standings with { Individuals = standings.Individuals.Select(row => row.WithoutGraduationYear()).ToList() };
     }
 
     private async Task ChooseSeasonAsync(int? season)

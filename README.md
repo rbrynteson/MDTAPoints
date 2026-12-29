@@ -27,6 +27,8 @@ Open the standings at the site root. Log in to import a Tabroom tournament id, c
 
 Standings, analytics, state qualifier marks, and head-to-head results are kept by season, July 1 through June 30. Earlier seasons stay available from the season links.
 
+Visitors who are not logged in see only published tournaments and never see graduation years. After five wrong passwords from one address, that account must wait 15 minutes to try again from there.
+
 ## Score one tournament from the console
 
 ```bash
