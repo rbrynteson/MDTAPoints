@@ -313,6 +313,78 @@ public class TabroomParserTests
     }
 
     [Fact]
+    public void Congress_seeds_do_not_hide_a_posted_final()
+    {
+        const string eventsJson = """
+            {"1": {"id": 1, "name": "Congress", "level": "open", "type": "congress", "nsdacategory": 301, "ResultSets": [
+              {"id": 13, "tag": "chamber", "label": "Final Chamber Results"},
+              {"id": 11, "tag": "seed", "label": "Prelim Seeds"}]}}
+            """;
+
+        var parsed = TabroomParser.ParseResultSets(new[]
+        {
+            CongressSheet(11, "seed", "Prelim Seeds", Enumerable.Range(1, 30)),
+            CongressSheet(13, "chamber", "Final Chamber Results", Enumerable.Range(5, 12))
+        });
+
+        Assert.Equal(new[] { 11, 13 }, TabroomParser.ParseEvents(eventsJson).Single().ResultSetIds);
+        Assert.Equal(30, parsed.EntryCount);
+        Assert.True(parsed.HasFinalSession);
+        Assert.Equal(Enumerable.Range(5, 12), parsed.Entries.Where(entry => entry.ReachedFinals).Select(entry => entry.TabroomEntryId!.Value));
+        Assert.Equal("Kid 5", parsed.Entries.Single(entry => entry.Place == 1).EntryName);
+        Assert.Equal("Kid 1", parsed.Entries.Single(entry => entry.Place == 13).EntryName);
+    }
+
+    [Theory]
+    [InlineData("seed", "Prelim Seeds")]
+    [InlineData("final", "Final Places")]
+    [InlineData("chamber", "Rd Chamber Results")]
+    public void Congress_without_a_final_has_no_finalists(string tag, string label)
+    {
+        var parsed = TabroomParser.ParseResultSet(CongressSheet(1, tag, label, Enumerable.Range(1, 30)));
+
+        Assert.False(parsed.HasFinalSession);
+        Assert.Equal(30, parsed.EntryCount);
+        Assert.All(parsed.Entries, entry => Assert.False(entry.ReachedFinals || entry.ReachedSemis || entry.ReachedElims));
+        Assert.Equal(1, Score(parsed, 1).Points);
+    }
+
+    [Theory]
+    [InlineData("final", "Final Places")]
+    [InlineData("chamber", "Rd Chamber Results")]
+    public void A_single_qualifier_session_still_counts_as_the_final(string tag, string label)
+    {
+        var sheet = CongressSheet(1, tag, label, Enumerable.Range(1, 14));
+
+        Assert.All(TabroomParser.ParseResultSets(new[] { sheet }, soleSessionIsFinal: true).Entries, entry => Assert.True(entry.ReachedFinals));
+    }
+
+    [Fact]
+    public void Every_prelim_chamber_sheet_is_read()
+    {
+        var parsed = TabroomParser.ParseResultSets(new[]
+        {
+            CongressSheet(1, "chamber", "Rd 1 Chamber Results", Enumerable.Range(1, 15)),
+            CongressSheet(2, "chamber", "Rd 2 Chamber Results", Enumerable.Range(16, 15)),
+            CongressSheet(3, "chamber", "Final Chamber Results", Enumerable.Range(1, 12))
+        });
+
+        Assert.Equal(30, parsed.EntryCount);
+        Assert.Equal(12, parsed.Entries.Count(entry => entry.ReachedFinals));
+        Assert.Equal(Enumerable.Range(1, 30), parsed.Entries.Select(entry => entry.Place));
+    }
+
+    private static string CongressSheet(int id, string tag, string label, IEnumerable<int> entries)
+    {
+        var rows = entries.Select((entry, index) =>
+            $"{{\"rank\": {index + 1}, \"Entry\": {{\"id\": {entry}, \"name\": \"Kid {entry}\"}}, \"School\": {{\"id\": {entry % 6 + 1}, \"name\": \"School {entry % 6 + 1}\"}}}}");
+        return $"[{{\"id\": {id}, \"tag\": \"{tag}\", \"label\": \"{label}\", "
+            + "\"Event\": {\"id\": 1, \"name\": \"Congress\", \"level\": \"open\", \"type\": \"congress\", \"nsdacategory\": 301}, "
+            + "\"headers\": {\"1\": {\"tag\": \"RkPm\", \"description\": \"Ranks in Prelims\", \"Protocol\": {\"name\": \"Congress Prelims\"}}}, "
+            + $"\"results\": [{string.Join(", ", rows)}]}}]";
+    }
+
+    [Fact]
     public void A_school_from_outside_Minnesota_is_not_imported_when_its_state_is_posted()
     {
         const string json = """

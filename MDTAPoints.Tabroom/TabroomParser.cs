@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using MDTAPoints.Core;
 
 namespace MDTAPoints.Tabroom;
@@ -55,7 +56,8 @@ public static class TabroomParser
 
     public static ImportedEvent ParseResultSet(string json) => ParseResultSets(new[] { json });
 
-    public static ImportedEvent ParseResultSets(IReadOnlyList<string> jsons)
+    /// <param name="soleSessionIsFinal">Whether a Congress sheet with no sign of a separate final counts as the final itself.</param>
+    public static ImportedEvent ParseResultSets(IReadOnlyList<string> jsons, bool soleSessionIsFinal = false)
     {
         if (jsons.Count == 0)
         {
@@ -63,12 +65,14 @@ public static class TabroomParser
         }
 
         var sets = jsons.Select(ReadResultSet).ToList();
-        if (sets.Count > 1 && sets.All(set => string.Equals(set.Tag, "chamber", StringComparison.OrdinalIgnoreCase)))
+        var chamberSheets = sets.Any(set => TagIs(set.Tag, "chamber"))
+            && sets.All(set => TagIs(set.Tag, "chamber") || TagIs(set.Tag, "seed"));
+        if (chamberSheets && (sets.Count > 1 || (IsCongress(sets[0].Event) && !soleSessionIsFinal)))
         {
             return ParseChambers(sets, string.Join('\n', jsons));
         }
 
-        return ParseSingle(sets[0], jsons[0]);
+        return ParseSingle(sets[0], jsons[0], soleSessionIsFinal);
     }
 
     public static DateOnly LocalDate(DateTimeOffset start, string? timeZoneId)
@@ -86,7 +90,7 @@ public static class TabroomParser
         return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(start, zone).DateTime);
     }
 
-    private static ImportedEvent ParseSingle(ResultSetDto set, string rawJson)
+    private static ImportedEvent ParseSingle(ResultSetDto set, string rawJson, bool soleSessionIsFinal)
     {
         var eventName = set.Event?.Name ?? "Event";
         var kind = EventClassifier.Classify(eventName, set.Event?.NsdaCategory, set.Event?.Type)
@@ -102,8 +106,13 @@ public static class TabroomParser
         var breaksToOctos = headerText.Contains("octo", StringComparison.OrdinalIgnoreCase)
             || present.Any(round => round is "quads" or "triples" or "doubles" or "octos");
         var hasSemis = headerText.Contains("semi", StringComparison.OrdinalIgnoreCase) || present.Contains("semis");
+        // Whole words only: "Prelims" contains "elim".
+        var elimHeaders = Regex.IsMatch(headerText, @"\b(elims?|eliminations?|finals?)\b", RegexOptions.IgnoreCase);
+        // Tabroom marks who stopped at prelims when there was a final. With no marks and no elim columns there was one session.
+        var soleSession = kind == EventKind.Congress && !soleSessionIsFinal && !elimHeaders && roundKey is null
+            && !rows.Any(row => IsPrelim(row) || (row.Place?.Contains("final", StringComparison.OrdinalIgnoreCase) ?? false));
         var hasNonPrelim = rows.Any(row => !PrelimRow(row));
-        var hasFinalSession = hasNonPrelim || headerText.Contains("elim", StringComparison.OrdinalIgnoreCase) || headerText.Contains("final", StringComparison.OrdinalIgnoreCase);
+        var hasFinalSession = hasNonPrelim || (!seedSheet && elimHeaders);
         var schools = rows.Select(row => row.School?.Id).Where(id => id.HasValue).Select(id => id!.Value).Distinct().Count();
 
         var entries = rows.Select(row =>
@@ -162,12 +171,14 @@ public static class TabroomParser
             rawJson,
             entries);
 
-        bool PrelimRow(ResultRowDto item) => seedSheet || IsPrelim(item);
+        bool PrelimRow(ResultRowDto item) => seedSheet || soleSession || IsPrelim(item);
     }
 
     private static ImportedEvent ParseChambers(IReadOnlyList<ResultSetDto> sets, string rawJson)
     {
-        var prelim = sets.FirstOrDefault(set => ChamberKind(set) == "prelim") ?? sets[0];
+        // A seeding sheet covers the whole field, so its order comes first.
+        var prelims = sets.Where(set => ChamberKind(set) == "prelim").OrderBy(set => TagIs(set.Tag, "seed") ? 0 : 1).ToList();
+        var prelim = prelims.FirstOrDefault() ?? sets[0];
         var semi = sets.FirstOrDefault(set => ChamberKind(set) == "semi");
         var final = sets.FirstOrDefault(set => ChamberKind(set) == "final");
         var source = final ?? semi ?? prelim;
@@ -175,9 +186,9 @@ public static class TabroomParser
         var kind = EventClassifier.Classify(eventName, source.Event?.NsdaCategory, source.Event?.Type)
             ?? throw new InvalidDataException($"Event '{eventName}' is not an MDTA debate event.");
         var division = EventClassifier.ClassifyDivision(eventName, source.Event?.Level);
-        var prelimRows = IndexRows(prelim);
-        var semiRows = semi is null ? new Dictionary<int, ResultRowDto>() : IndexRows(semi);
-        var finalRows = final is null ? new Dictionary<int, ResultRowDto>() : IndexRows(final);
+        var prelimRows = IndexRows(prelims);
+        var semiRows = semi is null ? new Dictionary<int, ResultRowDto>() : IndexRows(sets.Where(set => ChamberKind(set) == "semi"));
+        var finalRows = final is null ? new Dictionary<int, ResultRowDto>() : IndexRows(sets.Where(set => ChamberKind(set) == "final"));
         var ids = prelimRows.Keys.Concat(semiRows.Keys).Concat(finalRows.Keys).Distinct().ToList();
 
         var staged = ids.Select(id =>
@@ -253,16 +264,17 @@ public static class TabroomParser
         }
 
         var seed = sets.FirstOrDefault(set => TagIs(set, "seed"));
-        if (seed is not null)
+        var chambers = sets.Where(set => TagIs(set, "chamber")).ToList();
+        if (seed is not null && (chambers.Count == 0 || !IsCongress(item)))
         {
             return new List<int> { seed.Id };
         }
 
-        var chambers = sets.Where(set => TagIs(set, "chamber")).ToList();
-        if (chambers.Count > 0 && EventClassifier.Classify(item.Name ?? "", item.NsdaCategory, item.Type) == EventKind.Congress)
+        if (chambers.Count > 0 && IsCongress(item))
         {
-            return chambers
-                .OrderBy(set => ChamberRank(set.Label))
+            // Seeds list the field but not the finalists, so read them together with the chamber sheets.
+            return (seed is null ? chambers : chambers.Prepend(seed))
+                .OrderBy(set => TagIs(set, "seed") ? 0 : ChamberRank(set.Label))
                 .Select(set => set.Id)
                 .ToList();
         }
@@ -290,6 +302,11 @@ public static class TabroomParser
     private static string ChamberKind(ResultSetDto set)
     {
         var label = set.Label ?? "";
+        if (TagIs(set.Tag, "seed"))
+        {
+            return "prelim";
+        }
+
         if (label.Contains("semi", StringComparison.OrdinalIgnoreCase))
         {
             return "semi";
@@ -303,11 +320,11 @@ public static class TabroomParser
         return "prelim";
     }
 
-    private static Dictionary<int, ResultRowDto> IndexRows(ResultSetDto set)
+    private static Dictionary<int, ResultRowDto> IndexRows(IEnumerable<ResultSetDto> sets)
     {
         var rows = new Dictionary<int, ResultRowDto>();
         var missingId = -1;
-        foreach (var row in set.Results ?? new List<ResultRowDto>())
+        foreach (var row in sets.SelectMany(set => set.Results ?? new List<ResultRowDto>()))
         {
             var id = row.Entry?.Id ?? 0;
             if (id == 0)
@@ -444,8 +461,13 @@ public static class TabroomParser
         return null;
     }
 
-    private static bool TagIs(ResultSetRefDto set, string tag) =>
-        string.Equals(set.Tag, tag, StringComparison.OrdinalIgnoreCase);
+    private static bool TagIs(ResultSetRefDto set, string tag) => TagIs(set.Tag, tag);
+
+    private static bool TagIs(string? actual, string tag) =>
+        string.Equals(actual, tag, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsCongress(EventDto? item) =>
+        item is not null && EventClassifier.Classify(item.Name ?? "", item.NsdaCategory, item.Type) == EventKind.Congress;
 
     private static bool IsPrelim(ResultRowDto row) =>
         string.Equals(row.Place, "Prelim", StringComparison.OrdinalIgnoreCase);

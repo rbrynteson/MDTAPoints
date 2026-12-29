@@ -96,7 +96,9 @@ public sealed class TabroomImportService
                 resultJson.Add(await _tabroom.GetResultJsonAsync(tabroomTournamentId, setId, cancellationToken));
             }
 
-            var parsed = TabroomParser.ParseResultSets(resultJson);
+            // A House at an NSDA qualifier is often one chamber, and that session counts as its final.
+            var soleSessionIsFinal = info.SuggestedKind == TournamentKind.NsdaQualifier.ToString();
+            var parsed = TabroomParser.ParseResultSets(resultJson, soleSessionIsFinal);
             if (varsityByEventId is not null && varsityByEventId.TryGetValue(summary.EventId, out var varsity))
             {
                 parsed = ApplyVarsityChoice(parsed, varsity);
