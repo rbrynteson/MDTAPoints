@@ -65,9 +65,9 @@ public class ImportModel : PageModel
         {
             return AuthFailed(ex);
         }
-        catch (Exception ex) when (ex is HttpRequestException or InvalidDataException)
+        catch (Exception ex) when (TabroomFailure.Matches(ex))
         {
-            Error = MissingTournamentMessage;
+            Error = TabroomFailure.Describe(ex, MissingTournamentMessage);
             return Page();
         }
 
@@ -93,6 +93,12 @@ public class ImportModel : PageModel
         {
             return AuthFailed(ex);
         }
+        catch (Exception ex) when (TabroomFailure.Matches(ex))
+        {
+            Error = TabroomFailure.Describe(ex, "Tabroom could not sign in. Try again in a few minutes.");
+            NeedsTabroomLogin = true;
+            return Page();
+        }
 
         if (TournamentId < 1)
         {
@@ -107,9 +113,9 @@ public class ImportModel : PageModel
         {
             return AuthFailed(ex);
         }
-        catch (Exception ex) when (ex is HttpRequestException or InvalidDataException)
+        catch (Exception ex) when (TabroomFailure.Matches(ex))
         {
-            Error = MissingTournamentMessage;
+            Error = TabroomFailure.Describe(ex, MissingTournamentMessage);
         }
 
         return Page();
@@ -150,9 +156,9 @@ public class ImportModel : PageModel
             _usePostedSelection = true;
             return await ReloadPreviewAsync();
         }
-        catch (Exception ex) when (ex is HttpRequestException or InvalidDataException)
+        catch (Exception ex) when (TabroomFailure.Matches(ex))
         {
-            Error = "Tabroom did not return results for the selected events.";
+            Error = TabroomFailure.Describe(ex, "Tabroom did not return results for the selected events.");
             _usePostedSelection = true;
             return await ReloadPreviewAsync();
         }
@@ -169,9 +175,9 @@ public class ImportModel : PageModel
             Error = ex.Message;
             NeedsTabroomLogin = true;
         }
-        catch (Exception ex) when (ex is HttpRequestException or InvalidDataException)
+        catch (Exception ex) when (TabroomFailure.Matches(ex))
         {
-            Error = MissingTournamentMessage;
+            Error = TabroomFailure.Describe(ex, MissingTournamentMessage);
         }
 
         return Page();

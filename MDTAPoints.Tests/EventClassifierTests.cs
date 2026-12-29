@@ -5,6 +5,37 @@ namespace MDTAPoints.Tests;
 public class EventClassifierTests
 {
     [Theory]
+    [InlineData("Minnesota State University Mankato Invitational", TournamentKind.Invitational)]
+    [InlineData("Minnesota State Mankato Debate", TournamentKind.Invitational)]
+    [InlineData("Winona State Debate Tournament", TournamentKind.Invitational)]
+    [InlineData("St. Cloud State Classic", TournamentKind.Invitational)]
+    [InlineData("Minnesota State Debate Tournament", TournamentKind.State)]
+    [InlineData("2027 State Congress", TournamentKind.State)]
+    [InlineData("Classic Debate State Tournament", TournamentKind.State)]
+    [InlineData("State Debate Tournament", TournamentKind.State)]
+    [InlineData("MSHSL State at Minnesota State University", TournamentKind.State)]
+    [InlineData("MSHSL Section Congress Debate", TournamentKind.Section)]
+    [InlineData("Southern Minnesota District Tournament", TournamentKind.NsdaQualifier)]
+    public void A_college_named_State_is_not_the_State_tournament(string name, TournamentKind expected)
+    {
+        Assert.Equal(expected, EventClassifier.SuggestKind(name));
+    }
+
+    [Theory]
+    [InlineData("state", true)]
+    [InlineData(" NsdaQualifier ", true)]
+    [InlineData("Invitationl", false)]
+    [InlineData("99", false)]
+    [InlineData("1", false)]
+    [InlineData("Section, State", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void Only_a_real_tournament_type_is_accepted(string? text, bool accepted)
+    {
+        Assert.Equal(accepted, EnumNames.TryRead<TournamentKind>(text, out _));
+    }
+
+    [Theory]
     [InlineData("Senate (JV-Varsity)", "open", true)]
     [InlineData("JV/Varsity Public Forum", null, true)]
     [InlineData("SENATE Congress (Varsity)", "open", true)]

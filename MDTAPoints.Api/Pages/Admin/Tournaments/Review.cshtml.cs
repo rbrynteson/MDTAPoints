@@ -27,10 +27,13 @@ public class ReviewModel : PageModel
         var ordered = TournamentResults.Order(events);
         Division[] sequence = { Division.Varsity, Division.JuniorVarsity, Division.Novice };
         return sequence
-            .Select(division => new ReviewDivision(DivisionLabel(division), ordered.Where(item => EventClassifier.ClassifyDivision(item.Name) == division).ToList()))
+            .Select(division => new ReviewDivision(DivisionLabel(division), ordered.Where(item => DivisionOf(item) == division).ToList()))
             .Where(group => group.Events.Count > 0)
             .ToList();
     }
+
+    private static Division DivisionOf(EventRow item) =>
+        EnumNames.TryRead<Division>(item.Division, out var stored) ? stored : EventClassifier.ClassifyDivision(item.Name);
 
     public static int NamesToFix(EventRow item) =>
         item.Entries.SelectMany(entry => entry.Competitors).Count(competitor => competitor.LinkStatus == "Possible");
