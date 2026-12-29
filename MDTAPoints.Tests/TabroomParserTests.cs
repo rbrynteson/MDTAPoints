@@ -136,8 +136,8 @@ public class TabroomParserTests
               "Event": {"id": 385602, "name": "Varsity", "type": "debate", "nsdacategory": 103},
               "headers": {"1": {"tag": "WinPm", "description": "Wins in Prelims", "Protocol": {"name": "Prelims"}}},
               "results": [
-                {"rank": 1, "place": "1", "Entry": {"id": 1, "name": "Mulrooney & Berger"}, "School": {"id": 10, "name": "St. Paul Central HS"}},
-                {"rank": 2, "place": "2", "Entry": {"id": 2, "name": "Washington & Eichenberger"}, "School": {"id": 10, "name": "St. Paul Central HS"}}
+                {"rank": 1, "place": "1", "Entry": {"id": 1, "name": "Marlow & Bennett"}, "School": {"id": 10, "name": "St. Paul Central HS"}},
+                {"rank": 2, "place": "2", "Entry": {"id": 2, "name": "Walker & Ellis"}, "School": {"id": 10, "name": "St. Paul Central HS"}}
               ]
             }]
             """;
@@ -148,7 +148,7 @@ public class TabroomParserTests
         Assert.True(summary.ShouldImport);
         Assert.Equal(463186, summary.ResultSetId);
         Assert.Equal(2, parsed.EntryCount);
-        Assert.Equal(new[] { "Mulrooney", "Berger" }, parsed.Entries[0].Competitors.Select(competitor => competitor.Name).ToArray());
+        Assert.Equal(new[] { "Marlow", "Bennett" }, parsed.Entries[0].Competitors.Select(competitor => competitor.Name).ToArray());
         Assert.All(parsed.Entries, entry => Assert.False(entry.ReachedFinals));
         Assert.All(parsed.Entries, entry => Assert.False(entry.ReachedElims));
     }

@@ -163,7 +163,7 @@ public class StandingsCalculatorTests
     public void Same_points_show_the_average_place_that_separates_the_award()
     {
         var entries = new List<SeasonEntry>();
-        foreach (var student in new[] { ("buhr", "Buhr", 2), ("brown", "Brown", 6), ("deleon", "DeLeon", 6) })
+        foreach (var student in new[] { ("burke", "Burke", 2), ("baker", "Baker", 6), ("dalton", "Dalton", 6) })
         {
             for (var week = 1; week <= 4; week++)
             {
@@ -182,13 +182,13 @@ public class StandingsCalculatorTests
             Array.Empty<ManualQualification>(),
             Array.Empty<HeadToHeadResult>())).Individuals;
 
-        Assert.Equal(1, rows.Single(row => row.Name == "Buhr").AwardRank);
-        Assert.Equal(2, rows.Single(row => row.Name == "Brown").AwardRank);
-        Assert.Equal(2, rows.Single(row => row.Name == "DeLeon").AwardRank);
-        Assert.Equal("Average place 2", rows.Single(row => row.Name == "Buhr").AwardNote);
-        Assert.Equal("Average place 6", rows.Single(row => row.Name == "Brown").AwardNote);
-        Assert.Equal("Average place 6", rows.Single(row => row.Name == "DeLeon").AwardNote);
-        Assert.Equal(rows.Single(row => row.Name == "Brown").AveragePlace, rows.Single(row => row.Name == "DeLeon").AveragePlace);
+        Assert.Equal(1, rows.Single(row => row.Name == "Burke").AwardRank);
+        Assert.Equal(2, rows.Single(row => row.Name == "Baker").AwardRank);
+        Assert.Equal(2, rows.Single(row => row.Name == "Dalton").AwardRank);
+        Assert.Equal("Average place 2", rows.Single(row => row.Name == "Burke").AwardNote);
+        Assert.Equal("Average place 6", rows.Single(row => row.Name == "Baker").AwardNote);
+        Assert.Equal("Average place 6", rows.Single(row => row.Name == "Dalton").AwardNote);
+        Assert.Equal(rows.Single(row => row.Name == "Baker").AveragePlace, rows.Single(row => row.Name == "Dalton").AveragePlace);
     }
 
     [Fact]
@@ -205,21 +205,21 @@ public class StandingsCalculatorTests
         {
             var date = new DateOnly(2026, 9, 5).AddDays(7 * week);
             entries.Add(DebateEntry("m" + week, date, "Many", "school", place: 20, studentId: "many"));
-            entries.Add(DebateEntry("p" + week, date, "Hoeschen", "mounds", place: week % 2 == 0 ? 2 : 4, studentId: "hoeschen"));
-            entries.Add(DebateEntry("p" + week, date, "Kim", "mounds", place: week % 2 == 0 ? 2 : 4, studentId: "kim"));
+            entries.Add(DebateEntry("p" + week, date, "Hadley", "mounds", place: week % 2 == 0 ? 2 : 4, studentId: "hadley"));
+            entries.Add(DebateEntry("p" + week, date, "Hurst", "mounds", place: week % 2 == 0 ? 2 : 4, studentId: "hurst"));
         }
 
         var rows = StandingsCalculator.Calculate(new SeasonInput(
             entries,
             Array.Empty<ManualQualification>(),
             Array.Empty<HeadToHeadResult>())).Individuals;
-        var hoeschen = rows.Single(row => row.Name == "Hoeschen");
-        var kim = rows.Single(row => row.Name == "Kim");
+        var hadley = rows.Single(row => row.Name == "Hadley");
+        var hurst = rows.Single(row => row.Name == "Hurst");
 
-        Assert.Equal(hoeschen.Points, kim.Points);
-        Assert.Equal(hoeschen.AveragePlace, kim.AveragePlace);
-        Assert.Equal(hoeschen.AwardNote, kim.AwardNote);
-        Assert.Equal(3, hoeschen.AveragePlace);
+        Assert.Equal(hadley.Points, hurst.Points);
+        Assert.Equal(hadley.AveragePlace, hurst.AveragePlace);
+        Assert.Equal(hadley.AwardNote, hurst.AwardNote);
+        Assert.Equal(3, hadley.AveragePlace);
     }
 
     [Fact]
@@ -235,8 +235,8 @@ public class StandingsCalculatorTests
         for (var week = 1; week <= 4; week++)
         {
             var date = new DateOnly(2026, 11, 1).AddDays(7 * week);
-            entries.Add(DebateEntry("pair" + week, date, "Bora", "eastview", place: 7, studentId: "bora"));
-            entries.Add(DebateEntry("pair" + week, date, "Vengal", "eastview", place: 7, studentId: "vengal"));
+            entries.Add(DebateEntry("pair" + week, date, "Bly", "eastview", place: 7, studentId: "bly"));
+            entries.Add(DebateEntry("pair" + week, date, "Vance", "eastview", place: 7, studentId: "vance"));
             entries.Add(DebateEntry("later" + week, date, "Later", "school", place: 12, studentId: "later"));
         }
 
@@ -244,13 +244,13 @@ public class StandingsCalculatorTests
             entries,
             Array.Empty<ManualQualification>(),
             Array.Empty<HeadToHeadResult>())).Individuals;
-        var bora = rows.Single(row => row.Name == "Bora");
-        var vengal = rows.Single(row => row.Name == "Vengal");
+        var bly = rows.Single(row => row.Name == "Bly");
+        var vance = rows.Single(row => row.Name == "Vance");
 
-        Assert.Equal(bora.Points, vengal.Points);
-        Assert.Equal(bora.AwardRank, vengal.AwardRank);
-        Assert.Equal(bora.AwardNote, vengal.AwardNote);
-        Assert.Equal("4 in-state tournaments", bora.AwardNote);
+        Assert.Equal(bly.Points, vance.Points);
+        Assert.Equal(bly.AwardRank, vance.AwardRank);
+        Assert.Equal(bly.AwardNote, vance.AwardNote);
+        Assert.Equal("4 in-state tournaments", bly.AwardNote);
     }
 
     [Fact]
