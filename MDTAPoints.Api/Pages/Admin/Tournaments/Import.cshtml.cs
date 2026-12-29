@@ -26,9 +26,17 @@ public class ImportModel : PageModel
     [BindProperty(Name = "Varsity")]
     public Dictionary<int, bool> Varsity { get; set; } = new();
 
+    [BindProperty]
+    public string? TabroomUsername { get; set; }
+
+    [BindProperty]
+    public string? TabroomPassword { get; set; }
+
     public string? Error { get; private set; }
     public TabroomImportPreview? Preview { get; private set; }
     public IReadOnlyList<ImportEventRow> Events { get; private set; } = Array.Empty<ImportEventRow>();
+    public bool NeedsTabroomLogin { get; private set; }
+    public bool ShowTabroomSignIn => NeedsTabroomLogin || !_imports.HasResultAccess;
     private bool _usePostedSelection;
 
     public bool IsChecked(ImportEventRow row) =>
@@ -53,10 +61,55 @@ public class ImportModel : PageModel
         {
             await LoadPreviewAsync();
         }
+        catch (TabroomAuthException ex)
+        {
+            return AuthFailed(ex);
+        }
         catch (Exception ex) when (ex is HttpRequestException or InvalidDataException)
         {
-            Error = "Tabroom did not return that tournament. Use the tournament id, such as 40756, not the result-set number at the end of a results link.";
+            Error = MissingTournamentMessage;
             return Page();
+        }
+
+        return Page();
+    }
+
+    public async Task<IActionResult> OnPostConnectAsync()
+    {
+        var password = TabroomPassword ?? "";
+        ForgetPassword();
+        if (string.IsNullOrWhiteSpace(TabroomUsername) || string.IsNullOrWhiteSpace(password))
+        {
+            Error = "Enter the Tabroom email and password.";
+            NeedsTabroomLogin = true;
+            return Page();
+        }
+
+        try
+        {
+            await _imports.ConnectAsync(TabroomUsername, password, HttpContext.RequestAborted);
+        }
+        catch (TabroomAuthException ex)
+        {
+            return AuthFailed(ex);
+        }
+
+        if (TournamentId < 1)
+        {
+            return Page();
+        }
+
+        try
+        {
+            await LoadPreviewAsync();
+        }
+        catch (TabroomAuthException ex)
+        {
+            return AuthFailed(ex);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidDataException)
+        {
+            Error = MissingTournamentMessage;
         }
 
         return Page();
@@ -87,6 +140,10 @@ public class ImportModel : PageModel
 
             return RedirectToPage("Review", new { id = outcome.TournamentId });
         }
+        catch (TabroomAuthException ex)
+        {
+            return AuthFailed(ex);
+        }
         catch (InvalidOperationException ex)
         {
             Error = ex.Message;
@@ -107,13 +164,35 @@ public class ImportModel : PageModel
         {
             await LoadPreviewAsync();
         }
+        catch (TabroomAuthException ex)
+        {
+            Error = ex.Message;
+            NeedsTabroomLogin = true;
+        }
         catch (Exception ex) when (ex is HttpRequestException or InvalidDataException)
         {
-            Error = "Tabroom did not return that tournament. Use the tournament id, such as 40756, not the result-set number at the end of a results link.";
+            Error = MissingTournamentMessage;
         }
 
         return Page();
     }
+
+    private IActionResult AuthFailed(TabroomAuthException ex)
+    {
+        Error = ex.Message;
+        NeedsTabroomLogin = true;
+        ForgetPassword();
+        return Page();
+    }
+
+    private void ForgetPassword()
+    {
+        TabroomPassword = "";
+        ModelState.Remove(nameof(TabroomPassword));
+    }
+
+    private const string MissingTournamentMessage =
+        "Tabroom did not return that tournament. Use the tournament id, such as 40756, not the result-set number at the end of a results link.";
 
     private async Task LoadPreviewAsync()
     {

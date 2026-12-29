@@ -11,15 +11,30 @@
         EventKind.Congress
     };
     var eventName = EventKindLabels.Display(Model.Event);
+    var signedIn = User.Identity?.IsAuthenticated == true;
 }
 
-<h1>MDTA Cup standings</h1>
+<h1>MDTA Cup standings, @CupSeason.Label(Model.Season)</h1>
 <p class="muted">Award eligibility requires four in-state invitationals. A student keeps the higher result when two tournaments fall in the same week. Each event has its own team award. Schools removed from stats are left out.</p>
+<p class="muted">Students with the same points are separated by state qualification, graduation year (an earlier year is a senior and ranks ahead), head-to-head when exactly two remain, the number of in-state tournaments, and then average place. A lower average place ranks higher. When points are tied, the fact that decided the award is shown under the place, and partners who are tied show the same fact.</p>
+@if (!string.IsNullOrEmpty(Model.Message))
+{
+    <p>@Model.Message</p>
+}
 
+@if (Model.Seasons.Count > 1)
+{
+    <nav class="filters" aria-label="Season">
+        @foreach (var season in Model.Seasons)
+        {
+            <a class="@(season == Model.Season ? "current" : null)" asp-page="/Index" asp-route-event="@Model.Event" asp-route-season="@season">@CupSeason.Label(season)</a>
+        }
+    </nav>
+}
 <nav class="filters">
     @foreach (var kind in events)
     {
-        <a class="@(kind == Model.Event ? "current" : null)" asp-page="/Index" asp-route-event="@kind">@EventKindLabels.Display(kind)</a>
+        <a class="@(kind == Model.Event ? "current" : null)" asp-page="/Index" asp-route-event="@kind" asp-route-season="@Model.Season">@EventKindLabels.Display(kind)</a>
     }
 </nav>
 
@@ -27,7 +42,7 @@
     <h2>@eventName individuals</h2>
     <div class="table-tools">
         <input type="search" data-filter="individuals" placeholder="Student or school" aria-label="Search individuals by student or school" />
-        <a class="excel" asp-page="/Index" asp-page-handler="Export" asp-route-event="@Model.Event" asp-route-table="individuals" title="Download Excel" aria-label="Download @eventName individuals as Excel">
+        <a class="excel" asp-page="/Index" asp-page-handler="Export" asp-route-event="@Model.Event" asp-route-season="@Model.Season" asp-route-table="individuals" title="Download Excel" aria-label="Download @eventName individuals as Excel">
             <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
                 <rect width="24" height="24" rx="4" fill="#217346" />
                 <path fill="#fff" d="M6.6 6.4h3.2l2.2 3.5 2.2-3.5h3.2L13.4 12l4.1 5.6h-3.3l-2.2-3.4-2.2 3.4H6.5L10.6 12z" />
@@ -43,8 +58,20 @@
     @foreach (var student in Model.Individuals)
     {
         <tr data-search="@student.Name @student.SchoolName">
-            <td>@(student.Eligible ? student.AwardRank?.ToString() : "Not eligible")</td>
-            <td>@student.Name</td>
+            <td>
+                @(student.Eligible ? student.AwardRank?.ToString() : "Not eligible")
+                @if (!string.IsNullOrEmpty(student.AwardNote))
+                {
+                    <span class="sub tiebreak">@student.AwardNote</span>
+                }
+            </td>
+            <td>
+                @student.Name
+                @if (signedIn)
+                {
+                    <button type="button" class="linkish" data-edit-student data-id="@student.StudentId" data-name="@student.Name" data-school="@student.SchoolName" data-year="@student.Grade">Edit</button>
+                }
+            </td>
             <td>@student.SchoolName</td>
             <td>@student.Points</td>
             <td>@student.TournamentCount</td>
@@ -64,7 +91,7 @@
     <h2>@eventName teams</h2>
     <div class="table-tools">
         <input type="search" data-filter="teams" placeholder="School" aria-label="Search teams by school" />
-        <a class="excel" asp-page="/Index" asp-page-handler="Export" asp-route-event="@Model.Event" asp-route-table="teams" title="Download Excel" aria-label="Download @eventName teams as Excel">
+        <a class="excel" asp-page="/Index" asp-page-handler="Export" asp-route-event="@Model.Event" asp-route-season="@Model.Season" asp-route-table="teams" title="Download Excel" aria-label="Download @eventName teams as Excel">
             <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
                 <rect width="24" height="24" rx="4" fill="#217346" />
                 <path fill="#fff" d="M6.6 6.4h3.2l2.2 3.5 2.2-3.5h3.2L13.4 12l4.1 5.6h-3.3l-2.2-3.4-2.2 3.4H6.5L10.6 12z" />
@@ -97,6 +124,28 @@
 </table>
 <p class="muted filter-empty" data-empty="teams" hidden>No matching schools.</p>
 
+@if (signedIn)
+{
+    <div class="popup-overlay" data-student-overlay hidden>
+        <div class="popup" role="dialog" aria-modal="true" aria-labelledby="edit-student-title">
+            <form method="post" asp-page-handler="EditStudent">
+                <h2 id="edit-student-title">Edit student</h2>
+                <p class="muted" data-school></p>
+                <input type="hidden" name="id" />
+                <input type="hidden" name="event" value="@Model.Event" />
+                <input type="hidden" name="season" value="@Model.Season" />
+                <label>Name <input name="displayName" required autocomplete="off" /></label>
+                <label>Graduation year <input name="grade" type="number" min="2020" max="2040" placeholder="2027" /></label>
+                <p class="muted">An earlier graduation year is a senior and ranks ahead. Leave the year blank if it is not known yet.</p>
+                <div class="popup-actions">
+                    <button type="button" class="ghost" data-close>Cancel</button>
+                    <button type="submit">Save</button>
+                </div>
+            </form>
+        </div>
+    </div>
+}
+
 <script>
     document.querySelectorAll("[data-filter]").forEach(function (input) {
         var table = document.querySelector('table[data-table="' + input.dataset.filter + '"]');
@@ -118,4 +167,34 @@
             }
         });
     });
+
+    var overlay = document.querySelector("[data-student-overlay]");
+    if (overlay) {
+        var nameInput = overlay.querySelector("[name=displayName]");
+        var yearInput = overlay.querySelector("[name=grade]");
+        function closeOverlay() {
+            overlay.hidden = true;
+        }
+        document.querySelectorAll("[data-edit-student]").forEach(function (button) {
+            button.addEventListener("click", function () {
+                overlay.querySelector("[name=id]").value = button.dataset.id;
+                overlay.querySelector("[data-school]").textContent = button.dataset.school;
+                nameInput.value = button.dataset.name || "";
+                yearInput.value = button.dataset.year || "";
+                overlay.hidden = false;
+                nameInput.focus();
+            });
+        });
+        overlay.addEventListener("click", function (event) {
+            if (event.target === overlay) {
+                closeOverlay();
+            }
+        });
+        overlay.querySelector("[data-close]").addEventListener("click", closeOverlay);
+        document.addEventListener("keydown", function (event) {
+            if (event.key === "Escape" && !overlay.hidden) {
+                closeOverlay();
+            }
+        });
+    }
 </script>

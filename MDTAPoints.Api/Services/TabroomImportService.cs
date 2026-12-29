@@ -20,6 +20,11 @@ public sealed class TabroomImportService
         _database = database;
     }
 
+    public bool HasResultAccess => _tabroom.HasResultAccess;
+
+    public Task ConnectAsync(string username, string password, CancellationToken cancellationToken) =>
+        _tabroom.SignInAsync(username, password, cancellationToken);
+
     public async Task<TabroomImportPreview> LookupAsync(int tabroomTournamentId, CancellationToken cancellationToken)
     {
         var existing = await _database.FindByTabroomIdAsync(tabroomTournamentId, cancellationToken);

@@ -5,7 +5,7 @@ namespace MDTAPoints.Api.Data;
 
 public sealed partial class CupDatabase
 {
-    public async Task<IReadOnlyList<ParticipationEntry>> LoadParticipationAsync(bool includeLowerDivisions, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<ParticipationEntry>> LoadParticipationAsync(int season, bool includeLowerDivisions, CancellationToken cancellationToken)
     {
         const string sql = """
             SELECT e.EventKind, en.Id, en.SchoolId, s.Name, c.StudentId, c.NormalizedName,
@@ -18,6 +18,7 @@ public sealed partial class CupDatabase
             LEFT JOIN dbo.Students st ON st.Id = c.StudentId
             LEFT JOIN dbo.Schools studentSchool ON studentSchool.Id = st.SchoolId
             WHERE t.Status = N'Published'
+              AND t.StartDate BETWEEN @SeasonStart AND @SeasonEnd
               AND (@IncludeLower = 1 OR e.CountedDivision = 1)
               AND s.ExcludeFromStats = 0
             ORDER BY en.Id, c.Id
@@ -25,6 +26,7 @@ public sealed partial class CupDatabase
 
         await using var connection = await OpenAsync(cancellationToken);
         await using var command = new SqlCommand(sql, connection);
+        AddSeasonRange(command, season);
         command.Parameters.AddWithValue("@IncludeLower", includeLowerDivisions);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var grouped = new Dictionary<int, MutableParticipation>();
@@ -64,7 +66,7 @@ public sealed partial class CupDatabase
             .ToList();
     }
 
-    public async Task<IReadOnlyList<WeekendFieldEntry>> LoadWeekendFieldsAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<WeekendFieldEntry>> LoadWeekendFieldsAsync(int season, CancellationToken cancellationToken)
     {
         const string sql = """
             SELECT t.Id, t.Name, t.StartDate, e.Name, e.EventKind, e.Division, COUNT(*)
@@ -73,12 +75,14 @@ public sealed partial class CupDatabase
             INNER JOIN dbo.Entries en ON en.EventId = e.Id
             INNER JOIN dbo.Schools s ON s.Id = en.SchoolId
             WHERE t.Status = N'Published'
+              AND t.StartDate BETWEEN @SeasonStart AND @SeasonEnd
               AND s.ExcludeFromStats = 0
             GROUP BY t.Id, t.Name, t.StartDate, e.Id, e.Name, e.EventKind, e.Division
             """;
 
         await using var connection = await OpenAsync(cancellationToken);
         await using var command = new SqlCommand(sql, connection);
+        AddSeasonRange(command, season);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var fields = new List<WeekendFieldEntry>();
         while (await reader.ReadAsync(cancellationToken))

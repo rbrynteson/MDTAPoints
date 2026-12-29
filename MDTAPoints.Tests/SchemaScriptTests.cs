@@ -12,11 +12,13 @@ public class SchemaScriptTests
             .Where(resource => resource.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
             .OrderBy(resource => resource, StringComparer.Ordinal)
             .ToArray();
-        Assert.Equal(4, names.Length);
+        Assert.Equal(6, names.Length);
         Assert.Equal("001_create", names[0].Split('.')[^2]);
         Assert.Equal("002_entry_place", names[1].Split('.')[^2]);
         Assert.Equal("003_school_exclude", names[2].Split('.')[^2]);
         Assert.Equal("004_event_division", names[3].Split('.')[^2]);
+        Assert.Equal("005_season_year", names[4].Split('.')[^2]);
+        Assert.Equal("006_renamed_student_aliases", names[5].Split('.')[^2]);
 
         using var stream = assembly.GetManifestResourceStream(names[0]);
         Assert.NotNull(stream);

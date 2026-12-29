@@ -112,6 +112,10 @@ public sealed class HeadToHeadRow
     public int LoserStudentId { get; init; }
     public string WinnerName { get; init; } = "";
     public string LoserName { get; init; } = "";
+    public string WinnerSchool { get; init; } = "";
+    public string LoserSchool { get; init; } = "";
 }
+
+public sealed record SeasonChoice(int Season, IReadOnlyList<int> Seasons);
 
 public sealed record ImportOutcome(int TournamentId, bool AlreadyPublished);

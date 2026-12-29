@@ -365,7 +365,7 @@ public sealed partial class CupDatabase
             await InsertCompetitorAsync(connection, transaction, entryId, schoolId, name, known, cancellationToken);
         }
 
-        await RecalculateEventCountsAsync(connection, transaction, eventId, cancellationToken);
+        await CountAddedEntryAsync(connection, transaction, eventId, schoolId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 
@@ -467,13 +467,21 @@ public sealed partial class CupDatabase
 
         await using var connection = await OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        var matched = await RecheckNewNamesAsync(connection, transaction, tournament, cancellationToken);
+        if (matched is null)
+        {
+            // Keep the new suggestions so the review page can show them.
+            await transaction.CommitAsync(cancellationToken);
+            throw new InvalidOperationException("Some new names are close to students added since this tournament was imported. Resolve every possible name match before publishing.");
+        }
+
         var created = new Dictionary<(int SchoolId, string Name), int>();
         foreach (var entry in tournament.Events.SelectMany(item => item.Entries))
         {
             foreach (var competitor in entry.Competitors)
             {
-                var studentId = competitor.StudentId;
-                if (competitor.LinkStatus == LinkStatus.New.ToString() || studentId is null)
+                int? studentId = matched.TryGetValue(competitor.Id, out var found) ? found : competitor.StudentId;
+                if (studentId is null || (!matched.ContainsKey(competitor.Id) && NeedsStudent(competitor)))
                 {
                     var key = (entry.SchoolId, competitor.NormalizedName);
                     if (!created.TryGetValue(key, out var existing))
@@ -500,6 +508,62 @@ public sealed partial class CupDatabase
         publish.Parameters.AddWithValue("@Id", tournamentId);
         await publish.ExecuteNonQueryAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+    }
+
+    private static bool NeedsStudent(CompetitorRow competitor) =>
+        competitor.LinkStatus == LinkStatus.New.ToString() || competitor.StudentId is null;
+
+    /// <summary>Links new names to students added since the import. Returns null when a name now needs a person to choose.</summary>
+    private static async Task<Dictionary<int, int>?> RecheckNewNamesAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        TournamentDetail tournament,
+        CancellationToken cancellationToken)
+    {
+        // Two tournaments published at once must not both create the same student.
+        await using (var gate = new SqlCommand("""
+            DECLARE @Result int;
+            EXEC @Result = sp_getapplock @Resource = N'MDTAPoints.Publish', @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 20000;
+            IF @Result < 0 THROW 50000, 'Another tournament is being published. Try again.', 1;
+            """, connection, transaction))
+        {
+            await gate.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        var known = await LoadKnownStudentsAsync(connection, transaction, cancellationToken);
+        var matched = new Dictionary<int, int>();
+        var unresolved = false;
+        foreach (var entry in tournament.Events.SelectMany(item => item.Entries))
+        {
+            foreach (var competitor in entry.Competitors.Where(NeedsStudent))
+            {
+                var decision = NameLinker.Recheck(competitor.RawName, entry.SchoolId.ToString(), competitor.SuggestedStudentId?.ToString(), known);
+                if (decision.Status == LinkStatus.New)
+                {
+                    continue;
+                }
+
+                var suggested = int.Parse(decision.SuggestedStudentId!);
+                var linked = decision.Status == LinkStatus.Linked;
+                if (linked)
+                {
+                    matched[competitor.Id] = suggested;
+                }
+
+                unresolved |= !linked;
+                await using var update = new SqlCommand(
+                    "UPDATE dbo.EntryCompetitors SET StudentId = @StudentId, SuggestedStudentId = @Suggested, LinkStatus = @Status WHERE Id = @Id",
+                    connection,
+                    transaction);
+                update.Parameters.AddWithValue("@StudentId", linked ? suggested : DBNull.Value);
+                update.Parameters.AddWithValue("@Suggested", suggested);
+                update.Parameters.AddWithValue("@Status", decision.Status.ToString());
+                update.Parameters.AddWithValue("@Id", competitor.Id);
+                await update.ExecuteNonQueryAsync(cancellationToken);
+            }
+        }
+
+        return unresolved ? null : matched;
     }
 
     public async Task<bool> DeleteTournamentAsync(int tournamentId, CancellationToken cancellationToken)
@@ -624,14 +688,21 @@ public sealed partial class CupDatabase
 
     private static async Task<int> FindOrCreateEventAsync(SqlConnection connection, SqlTransaction transaction, int tournamentId, string eventKind, string eventName, CancellationToken cancellationToken)
     {
-        await using var find = new SqlCommand(
-            "SELECT Id FROM dbo.Events WHERE TournamentId = @TournamentId AND EventKind = @EventKind",
+        var stored = new List<StoredEvent>();
+        await using (var find = new SqlCommand(
+            "SELECT Id, Name, EventKind, Division FROM dbo.Events WHERE TournamentId = @TournamentId ORDER BY Id",
             connection,
-            transaction);
-        find.Parameters.AddWithValue("@TournamentId", tournamentId);
-        find.Parameters.AddWithValue("@EventKind", eventKind);
-        var existing = await find.ExecuteScalarAsync(cancellationToken);
-        if (existing is int id)
+            transaction))
+        {
+            find.Parameters.AddWithValue("@TournamentId", tournamentId);
+            await using var reader = await find.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                stored.Add(new StoredEvent(reader.GetInt32(0), reader.GetString(1), reader.GetString(2), reader.GetString(3)));
+            }
+        }
+
+        if (ManualEventMatcher.Find(eventKind, eventName, stored) is int id)
         {
             return id;
         }
@@ -763,7 +834,7 @@ public sealed partial class CupDatabase
     private static async Task<List<KnownStudent>> LoadKnownStudentsAsync(SqlConnection connection, SqlTransaction transaction, CancellationToken cancellationToken)
     {
         var students = new Dictionary<int, (int SchoolId, string Name, List<string> Aliases)>();
-        await using (var command = new SqlCommand("SELECT Id, SchoolId, NormalizedName FROM dbo.Students", connection, transaction))
+        await using (var command = new SqlCommand("SELECT Id, SchoolId, NormalizedName FROM dbo.Students ORDER BY Id", connection, transaction))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
             while (await reader.ReadAsync(cancellationToken))
@@ -813,15 +884,18 @@ public sealed partial class CupDatabase
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    private static async Task RecalculateEventCountsAsync(SqlConnection connection, SqlTransaction transaction, int eventId, CancellationToken cancellationToken)
+    // An imported event keeps the full posted field, which includes schools that were not saved, so the counts grow instead of being recounted.
+    private static async Task CountAddedEntryAsync(SqlConnection connection, SqlTransaction transaction, int eventId, int schoolId, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand("""
             UPDATE dbo.Events
-            SET EntryCount = (SELECT COUNT(*) FROM dbo.Entries WHERE EventId = @Id),
-                SchoolCount = (SELECT COUNT(DISTINCT SchoolId) FROM dbo.Entries WHERE EventId = @Id)
+            SET EntryCount = EntryCount + 1,
+                SchoolCount = SchoolCount
+                    + CASE WHEN (SELECT COUNT(*) FROM dbo.Entries WHERE EventId = @Id AND SchoolId = @SchoolId) = 1 THEN 1 ELSE 0 END
             WHERE Id = @Id
             """, connection, transaction);
         command.Parameters.AddWithValue("@Id", eventId);
+        command.Parameters.AddWithValue("@SchoolId", schoolId);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 }

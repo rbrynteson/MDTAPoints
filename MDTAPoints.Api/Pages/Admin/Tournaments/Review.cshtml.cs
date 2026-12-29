@@ -111,19 +111,29 @@ public class ReviewModel : PageModel
 
     public async Task<IActionResult> OnPostAddAsync(int id, string eventKind, string eventName, int place, string school, string competitors, int elimWins)
     {
-        await _database.AddEntryAsync(
-            id,
-            eventKind,
-            eventName,
-            place,
-            school,
-            competitors,
-            Request.Form.ContainsKey("prelim"),
-            elimWins,
-            Request.Form.ContainsKey("reachedFinals"),
-            false,
-            false,
-            HttpContext.RequestAborted);
+        try
+        {
+            await _database.AddEntryAsync(
+                id,
+                eventKind,
+                eventName,
+                place,
+                school,
+                competitors,
+                Request.Form.ContainsKey("prelim"),
+                elimWins,
+                Request.Form.ContainsKey("reachedFinals"),
+                false,
+                false,
+                HttpContext.RequestAborted);
+        }
+        catch (InvalidOperationException ex)
+        {
+            await LoadAsync(id);
+            Error = ex.Message;
+            return Page();
+        }
+
         return RedirectToPage(new { id });
     }
 

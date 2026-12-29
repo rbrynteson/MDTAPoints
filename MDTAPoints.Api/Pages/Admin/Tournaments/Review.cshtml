@@ -159,7 +159,7 @@ else
     </form>
 
     <h2>Add an entry</h2>
-    <p class="muted">After adding names to a published tournament, publish again so new students are created and included in the standings.</p>
+    <p class="muted">After adding names to a published tournament, publish again so new students are created and included in the standings. Enter the event name as it appears above to add to that event.</p>
     <form method="post" asp-page-handler="Add" class="stack">
         <label>Event
             <select name="eventKind">
@@ -170,7 +170,13 @@ else
                 <option value="Congress">Congressional Debate</option>
             </select>
         </label>
-        <label>Event name <input name="eventName" required /></label>
+        <label>Event name <input name="eventName" list="event-names" required /></label>
+        <datalist id="event-names">
+            @foreach (var item in tournament.Events)
+            {
+                <option value="@item.Name"></option>
+            }
+        </datalist>
         <label>Place <input name="place" type="number" min="1" value="1" /></label>
         <label>School <input name="school" required /></label>
         <label>Names <input name="competitors" placeholder="Alex Kim or Alex Kim & Jordan Lee" required /></label>

@@ -60,18 +60,18 @@ public class StandingsCalculatorTests
     {
         var entries = new List<SeasonEntry>
         {
-            DebateEntry("t1", new DateOnly(2026, 9, 12), "Senior", "edina", place: 13, studentId: "senior", grade: 12),
-            DebateEntry("t1", new DateOnly(2026, 9, 12), "Junior", "eden prairie", place: 13, studentId: "junior", grade: 11),
-            DebateEntry("t2", new DateOnly(2026, 9, 19), "Qualified", "minnetonka", place: 13, studentId: "qualified", grade: 10),
-            DebateEntry("t2", new DateOnly(2026, 9, 19), "Plain", "chanhassen", place: 13, studentId: "plain", grade: 10)
+            DebateEntry("t1", new DateOnly(2026, 9, 12), "Senior", "edina", place: 13, studentId: "senior", grade: 2027),
+            DebateEntry("t1", new DateOnly(2026, 9, 12), "Junior", "eden prairie", place: 13, studentId: "junior", grade: 2028),
+            DebateEntry("t2", new DateOnly(2026, 9, 19), "Qualified", "minnetonka", place: 13, studentId: "qualified", grade: 2029),
+            DebateEntry("t2", new DateOnly(2026, 9, 19), "Plain", "chanhassen", place: 13, studentId: "plain", grade: 2029)
         };
         for (var week = 3; week <= 4; week++)
         {
             var date = new DateOnly(2026, 9, 5).AddDays(7 * week);
-            entries.Add(DebateEntry("w" + week, date, "Senior", "edina", place: 13, studentId: "senior", grade: 12));
-            entries.Add(DebateEntry("w" + week, date, "Junior", "eden prairie", place: 13, studentId: "junior", grade: 11));
-            entries.Add(DebateEntry("w" + week, date, "Qualified", "minnetonka", place: 13, studentId: "qualified", grade: 10));
-            entries.Add(DebateEntry("w" + week, date, "Plain", "chanhassen", place: 13, studentId: "plain", grade: 10));
+            entries.Add(DebateEntry("w" + week, date, "Senior", "edina", place: 13, studentId: "senior", grade: 2027));
+            entries.Add(DebateEntry("w" + week, date, "Junior", "eden prairie", place: 13, studentId: "junior", grade: 2028));
+            entries.Add(DebateEntry("w" + week, date, "Qualified", "minnetonka", place: 13, studentId: "qualified", grade: 2029));
+            entries.Add(DebateEntry("w" + week, date, "Plain", "chanhassen", place: 13, studentId: "plain", grade: 2029));
         }
 
         var rows = StandingsCalculator.Calculate(new SeasonInput(
@@ -90,7 +90,7 @@ public class StandingsCalculatorTests
         {
             for (var week = 1; week <= 4; week++)
             {
-                entries.Add(DebateEntry("t" + week, new DateOnly(2026, 9, 5).AddDays(7 * week), student.Item2, "edina", place: 13, studentId: student.Item1, grade: 12));
+                entries.Add(DebateEntry("t" + week, new DateOnly(2026, 9, 5).AddDays(7 * week), student.Item2, "edina", place: 13, studentId: student.Item1, grade: 2027));
             }
         }
 
@@ -105,6 +105,191 @@ public class StandingsCalculatorTests
 
         Assert.Equal(new[] { "Bea", "Ada" }, withHeadToHead.Select(row => row.Name).ToArray());
         Assert.Equal(new[] { "Ada", "Bea", "Cy" }, threeWay.Select(row => row.Name).ToArray());
+        Assert.Equal("Average place 13", threeWay.Single(row => row.Name == "Ada").AwardNote);
+        Assert.Equal("Won head-to-head", withHeadToHead.Single(row => row.Name == "Bea").AwardNote);
+        Assert.Equal("Lost head-to-head", withHeadToHead.Single(row => row.Name == "Ada").AwardNote);
+    }
+
+    private static IEnumerable<SeasonEntry> Weeks(string name, int count = 4, EventKind kind = EventKind.LincolnDouglas, int place = 13) =>
+        Enumerable.Range(1, count).Select(week => DebateEntry(
+            "t" + week,
+            new DateOnly(2026, 9, 5).AddDays(7 * week),
+            name,
+            "edina",
+            place: place,
+            studentId: name.ToLowerInvariant(),
+            grade: 2027) with { Event = kind });
+
+    private static IReadOnlyList<IndividualStanding> Rank(IEnumerable<SeasonEntry> entries, params HeadToHeadResult[] results) =>
+        StandingsCalculator.Calculate(new SeasonInput(entries.ToList(), Array.Empty<ManualQualification>(), results)).Individuals;
+
+    [Fact]
+    public void Head_to_head_ignores_students_in_other_events_and_ineligible_students()
+    {
+        var pair = Weeks("Ada").Concat(Weeks("Bea"));
+        var otherEvent = Rank(pair.Concat(Weeks("Zed", kind: EventKind.Policy)), new HeadToHeadResult("bea", "ada"));
+        // Cy reaches the same 4 points in one tournament, so Cy is not eligible for the award.
+        var ineligible = Rank(pair.Concat(Weeks("Cy", count: 1, place: 1)), new HeadToHeadResult("bea", "ada"));
+
+        Assert.All(new[] { otherEvent, ineligible }, rows =>
+        {
+            Assert.Equal(1, rows.Single(row => row.Name == "Bea").AwardRank);
+            Assert.Equal("Won head-to-head", rows.Single(row => row.Name == "Bea").AwardNote);
+            Assert.Equal(2, rows.Single(row => row.Name == "Ada").AwardRank);
+            Assert.Equal("Lost head-to-head", rows.Single(row => row.Name == "Ada").AwardNote);
+        });
+        Assert.Equal(4, ineligible.Single(row => row.Name == "Cy").Points);
+        Assert.Null(ineligible.Single(row => row.Name == "Cy").AwardRank);
+    }
+
+    [Fact]
+    public void Three_identical_students_share_first_even_with_a_head_to_head_result()
+    {
+        var rows = Rank(Weeks("Ada").Concat(Weeks("Bea")).Concat(Weeks("Cy")), new HeadToHeadResult("bea", "ada"));
+
+        Assert.All(rows, row => Assert.Equal(1, row.AwardRank));
+    }
+
+    [Fact]
+    public void A_split_head_to_head_does_not_decide_the_tie()
+    {
+        var rows = Rank(Weeks("Ada").Concat(Weeks("Bea")), new HeadToHeadResult("bea", "ada"), new HeadToHeadResult("ada", "bea"));
+
+        Assert.All(rows, row => Assert.Equal(1, row.AwardRank));
+        Assert.All(rows, row => Assert.Equal("Average place 13", row.AwardNote));
+    }
+
+    [Fact]
+    public void Same_points_show_the_average_place_that_separates_the_award()
+    {
+        var entries = new List<SeasonEntry>();
+        foreach (var student in new[] { ("buhr", "Buhr", 2), ("brown", "Brown", 6), ("deleon", "DeLeon", 6) })
+        {
+            for (var week = 1; week <= 4; week++)
+            {
+                entries.Add(DebateEntry(
+                    "t" + week,
+                    new DateOnly(2026, 9, 5).AddDays(7 * week),
+                    student.Item2,
+                    "school",
+                    place: student.Item3,
+                    studentId: student.Item1));
+            }
+        }
+
+        var rows = StandingsCalculator.Calculate(new SeasonInput(
+            entries,
+            Array.Empty<ManualQualification>(),
+            Array.Empty<HeadToHeadResult>())).Individuals;
+
+        Assert.Equal(1, rows.Single(row => row.Name == "Buhr").AwardRank);
+        Assert.Equal(2, rows.Single(row => row.Name == "Brown").AwardRank);
+        Assert.Equal(2, rows.Single(row => row.Name == "DeLeon").AwardRank);
+        Assert.Equal("Average place 2", rows.Single(row => row.Name == "Buhr").AwardNote);
+        Assert.Equal("Average place 6", rows.Single(row => row.Name == "Brown").AwardNote);
+        Assert.Equal("Average place 6", rows.Single(row => row.Name == "DeLeon").AwardNote);
+        Assert.Equal(rows.Single(row => row.Name == "Brown").AveragePlace, rows.Single(row => row.Name == "DeLeon").AveragePlace);
+    }
+
+    [Fact]
+    public void Partners_with_the_same_finishes_show_the_same_average_and_tie_note()
+    {
+        var entries = new List<SeasonEntry>();
+        for (var week = 1; week <= 4; week++)
+        {
+            var date = new DateOnly(2026, 9, 5).AddDays(7 * week);
+            entries.Add(DebateEntry("t" + week, date, "Leader", "edina", place: 1, studentId: "leader"));
+        }
+
+        for (var week = 1; week <= 8; week++)
+        {
+            var date = new DateOnly(2026, 9, 5).AddDays(7 * week);
+            entries.Add(DebateEntry("m" + week, date, "Many", "school", place: 20, studentId: "many"));
+            entries.Add(DebateEntry("p" + week, date, "Hoeschen", "mounds", place: week % 2 == 0 ? 2 : 4, studentId: "hoeschen"));
+            entries.Add(DebateEntry("p" + week, date, "Kim", "mounds", place: week % 2 == 0 ? 2 : 4, studentId: "kim"));
+        }
+
+        var rows = StandingsCalculator.Calculate(new SeasonInput(
+            entries,
+            Array.Empty<ManualQualification>(),
+            Array.Empty<HeadToHeadResult>())).Individuals;
+        var hoeschen = rows.Single(row => row.Name == "Hoeschen");
+        var kim = rows.Single(row => row.Name == "Kim");
+
+        Assert.Equal(hoeschen.Points, kim.Points);
+        Assert.Equal(hoeschen.AveragePlace, kim.AveragePlace);
+        Assert.Equal(hoeschen.AwardNote, kim.AwardNote);
+        Assert.Equal(3, hoeschen.AveragePlace);
+    }
+
+    [Fact]
+    public void A_tied_partnership_does_not_get_two_different_tie_notes()
+    {
+        var entries = new List<SeasonEntry>();
+        for (var week = 1; week <= 8; week++)
+        {
+            var date = new DateOnly(2026, 9, 5).AddDays(7 * week);
+            entries.Add(DebateEntry("many" + week, date, "Many", "edina", place: 20, studentId: "many"));
+        }
+
+        for (var week = 1; week <= 4; week++)
+        {
+            var date = new DateOnly(2026, 11, 1).AddDays(7 * week);
+            entries.Add(DebateEntry("pair" + week, date, "Bora", "eastview", place: 7, studentId: "bora"));
+            entries.Add(DebateEntry("pair" + week, date, "Vengal", "eastview", place: 7, studentId: "vengal"));
+            entries.Add(DebateEntry("later" + week, date, "Later", "school", place: 12, studentId: "later"));
+        }
+
+        var rows = StandingsCalculator.Calculate(new SeasonInput(
+            entries,
+            Array.Empty<ManualQualification>(),
+            Array.Empty<HeadToHeadResult>())).Individuals;
+        var bora = rows.Single(row => row.Name == "Bora");
+        var vengal = rows.Single(row => row.Name == "Vengal");
+
+        Assert.Equal(bora.Points, vengal.Points);
+        Assert.Equal(bora.AwardRank, vengal.AwardRank);
+        Assert.Equal(bora.AwardNote, vengal.AwardNote);
+        Assert.Equal("4 in-state tournaments", bora.AwardNote);
+    }
+
+    [Fact]
+    public void A_student_with_a_unique_point_total_has_no_tie_note()
+    {
+        var entries = new List<SeasonEntry>();
+        for (var week = 1; week <= 4; week++)
+        {
+            var date = new DateOnly(2026, 9, 5).AddDays(7 * week);
+            entries.Add(DebateEntry("t" + week, date, "Ada", "edina", place: 1, studentId: "ada"));
+            entries.Add(DebateEntry("t" + week, date, "Bea", "edina", place: 8, studentId: "bea"));
+        }
+
+        var rows = StandingsCalculator.Calculate(new SeasonInput(
+            entries,
+            Array.Empty<ManualQualification>(),
+            Array.Empty<HeadToHeadResult>())).Individuals;
+
+        Assert.All(rows, row => Assert.Null(row.AwardNote));
+    }
+
+    [Fact]
+    public void Grade_is_shown_when_it_separates_students_with_the_same_points()
+    {
+        var entries = new List<SeasonEntry>();
+        for (var week = 1; week <= 4; week++)
+        {
+            var date = new DateOnly(2026, 9, 5).AddDays(7 * week);
+            entries.Add(DebateEntry("t" + week, date, "Senior", "edina", place: 6, studentId: "senior", grade: 2027));
+            entries.Add(DebateEntry("t" + week, date, "Junior", "edina", place: 6, studentId: "junior", grade: 2028));
+        }
+
+        var rows = StandingsCalculator.Calculate(new SeasonInput(
+            entries,
+            Array.Empty<ManualQualification>(),
+            Array.Empty<HeadToHeadResult>())).Individuals;
+
+        Assert.Equal("Class of 2027", rows.Single(row => row.Name == "Senior").AwardNote);
+        Assert.Equal("Class of 2028", rows.Single(row => row.Name == "Junior").AwardNote);
     }
 
     [Fact]

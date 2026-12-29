@@ -30,11 +30,22 @@ builder.Services.Configure<FormOptions>(options =>
 });
 builder.Services.AddSingleton<SchemaMigrator>();
 builder.Services.AddScoped<CupDatabase>();
+builder.Services.AddSingleton(new TabroomCredentials
+{
+    Username = builder.Configuration["Tabroom:Username"],
+    Password = builder.Configuration["Tabroom:Password"]
+});
+builder.Services.AddSingleton<TabroomSession>();
 builder.Services.AddHttpClient<TabroomClient>(client =>
 {
     client.BaseAddress = new Uri(TabroomClient.DefaultBaseUrl);
     client.Timeout = TimeSpan.FromSeconds(60);
     client.DefaultRequestHeaders.UserAgent.ParseAdd("MDTAPoints/1.0");
+})
+.ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+{
+    // Leave Set-Cookie on the login response so the session cookie can be stored.
+    UseCookies = false
 });
 builder.Services.AddScoped<TabroomImportService>();
 
@@ -61,9 +72,10 @@ app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapGet("/api/standings/individuals", async (string? eventKind, CupDatabase database, CancellationToken cancellationToken) =>
+app.MapGet("/api/standings/individuals", async (string? eventKind, int? season, CupDatabase database, CancellationToken cancellationToken) =>
 {
-    var standings = StandingsCalculator.Calculate(await database.LoadSeasonAsync(cancellationToken));
+    var chosen = await database.ChooseSeasonAsync(season, cancellationToken);
+    var standings = StandingsCalculator.Calculate(await database.LoadSeasonAsync(chosen.Season, cancellationToken));
     var rows = standings.Individuals.AsEnumerable();
     if (Enum.TryParse<EventKind>(eventKind, true, out var kind))
     {
@@ -72,9 +84,10 @@ app.MapGet("/api/standings/individuals", async (string? eventKind, CupDatabase d
 
     return Results.Ok(rows);
 });
-app.MapGet("/api/standings/teams", async (string? eventKind, CupDatabase database, CancellationToken cancellationToken) =>
+app.MapGet("/api/standings/teams", async (string? eventKind, int? season, CupDatabase database, CancellationToken cancellationToken) =>
 {
-    var standings = StandingsCalculator.Calculate(await database.LoadSeasonAsync(cancellationToken));
+    var chosen = await database.ChooseSeasonAsync(season, cancellationToken);
+    var standings = StandingsCalculator.Calculate(await database.LoadSeasonAsync(chosen.Season, cancellationToken));
     var rows = standings.Teams.AsEnumerable();
     if (Enum.TryParse<EventKind>(eventKind, true, out var kind))
     {
@@ -121,8 +134,15 @@ adminApi.MapPost("/tournaments", async (CreateTournamentRequest request, CupData
 });
 adminApi.MapPost("/tournaments/{id:int}/entries", async (int id, CreateEntryRequest request, CupDatabase database, CancellationToken cancellationToken) =>
 {
-    await database.AddEntryAsync(id, request.EventKind, request.EventName, request.Place, request.School, request.Competitors, request.Prelim, request.ElimWins, request.ReachedFinals, request.ReachedSemis, request.QualifiedToState, cancellationToken);
-    return Results.Ok();
+    try
+    {
+        await database.AddEntryAsync(id, request.EventKind, request.EventName, request.Place, request.School, request.Competitors, request.Prelim, request.ElimWins, request.ReachedFinals, request.ReachedSemis, request.QualifiedToState, cancellationToken);
+        return Results.Ok();
+    }
+    catch (InvalidOperationException ex)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
 });
 adminApi.MapPatch("/tournaments/{id:int}", async (int id, PatchTournamentRequest request, CupDatabase database, CancellationToken cancellationToken) =>
 {
@@ -132,7 +152,8 @@ adminApi.MapPatch("/tournaments/{id:int}", async (int id, PatchTournamentRequest
 });
 adminApi.MapPatch("/students/{id:int}", async (int id, PatchStudentRequest request, CupDatabase database, CancellationToken cancellationToken) =>
 {
-    await database.UpdateStudentAsync(id, request.Grade, request.QualifiedEvents ?? new List<string>(), cancellationToken);
+    var chosen = await database.ChooseSeasonAsync(request.Season, cancellationToken);
+    await database.UpdateStudentAsync(id, chosen.Season, request.Grade, request.QualifiedEvents ?? new List<string>(), cancellationToken);
     return Results.Ok();
 });
 
@@ -143,4 +164,4 @@ public sealed record TabroomImportRequest(int TournamentId, IReadOnlyList<int>? 
 public sealed record CreateTournamentRequest(string Name, DateOnly StartDate, string? State, string Kind);
 public sealed record CreateEntryRequest(string EventKind, string EventName, int Place, string School, string Competitors, bool Prelim, int ElimWins, bool ReachedFinals, bool ReachedSemis, bool QualifiedToState);
 public sealed record PatchTournamentRequest(string? Kind);
-public sealed record PatchStudentRequest(int? Grade, List<string>? QualifiedEvents);
+public sealed record PatchStudentRequest(int? Grade, List<string>? QualifiedEvents, int? Season = null);

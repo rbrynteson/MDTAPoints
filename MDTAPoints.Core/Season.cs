@@ -11,6 +11,30 @@ public static class SeasonWeek
     }
 }
 
+/// <summary>A season runs July 1 through June 30 and is identified by the year it starts in.</summary>
+public static class CupSeason
+{
+    public static int For(DateOnly date) => date.Month >= 7 ? date.Year : date.Year - 1;
+
+    public static DateOnly Start(int season) => new(season, 7, 1);
+
+    public static DateOnly End(int season) => new(season + 1, 6, 30);
+
+    public static string Label(int season) => $"{season}-{(season + 1) % 100:00}";
+
+    /// <summary>Uses the requested season, then the one in progress, then the latest one with published results.</summary>
+    public static int Choose(int? requested, IReadOnlyCollection<int> published, DateOnly today)
+    {
+        if (requested is >= 2000 and <= 2100)
+        {
+            return requested.Value;
+        }
+
+        var current = For(today);
+        return published.Count == 0 || published.Contains(current) ? current : published.Max();
+    }
+}
+
 public sealed record SeasonCompetitor(string StudentId, string Name, string SchoolId, string SchoolName, int? Grade);
 
 public sealed record SeasonEntry(
@@ -68,7 +92,8 @@ public sealed record IndividualStanding(
     int? Grade,
     double AveragePlace,
     int? AwardRank,
-    IReadOnlyList<PointLine> Lines);
+    IReadOnlyList<PointLine> Lines,
+    string? AwardNote = null);
 
 public sealed record TeamStanding(
     string SchoolId,

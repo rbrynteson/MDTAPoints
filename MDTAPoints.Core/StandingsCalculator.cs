@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace MDTAPoints.Core;
 
 public static class StandingsCalculator
@@ -110,24 +112,18 @@ public static class StandingsCalculator
                 Points = kept.Sum(app => app.Points) + (isQualified ? 1 : 0),
                 TournamentCount = kept.Select(app => app.TournamentId).Distinct().Count(),
                 QualifiedToState = isQualified,
-                Grade = group.Select(app => app.Grade).Where(grade => grade.HasValue).Select(grade => grade!.Value).DefaultIfEmpty().Max(),
-                AveragePlace = kept.Count == 0 ? 0 : kept.Average(app => (double)app.Place),
+                Grade = GraduationYear(group.Select(app => app.Grade)),
+                AveragePlace = AverageFinish(kept),
                 Lines = lines
             });
-        }
-
-        foreach (var row in rows)
-        {
-            if (row.Grade == 0)
-            {
-                row.Grade = null;
-            }
         }
 
         var orderedRows = rows
             .OrderByDescending(row => row.Points)
             .ThenByDescending(row => row.QualifiedToState)
-            .ThenByDescending(row => row.Grade ?? int.MinValue)
+            .ThenBy(row => row.Grade ?? int.MaxValue)
+            .ThenByDescending(row => row.TournamentCount >= TournamentsRequired)
+            .ThenBy(row => row.Event)
             .ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
@@ -138,9 +134,15 @@ public static class StandingsCalculator
             var awardOrder = eventRows.Where(row => row.TournamentCount >= TournamentsRequired).ToList();
             for (var index = 0; index < awardOrder.Count; index++)
             {
-                var tiedWithPrevious = index > 0 && FullyTied(awardOrder[index - 1], awardOrder[index], headToHead);
+                var tiedWithPrevious = index > 0 && FullyTied(
+                    awardOrder[index - 1],
+                    awardOrder[index],
+                    TieSize(awardOrder, awardOrder[index]),
+                    headToHead);
                 awardOrder[index].AwardRank = tiedWithPrevious ? awardOrder[index - 1].AwardRank : index + 1;
             }
+
+            ApplyAwardNotes(awardOrder, headToHead);
         }
 
         return orderedRows.Select(row => row.ToStanding()).ToList();
@@ -169,8 +171,33 @@ public static class StandingsCalculator
         return result;
     }
 
+    // Only students competing for the same award are tied, so another event or an ineligible student never changes the size of the tie.
     private static bool SamePrimaryKey(WorkingIndividual left, WorkingIndividual right) =>
-        left.Points == right.Points && left.QualifiedToState == right.QualifiedToState && left.Grade == right.Grade;
+        left.Event == right.Event
+        && (left.TournamentCount >= TournamentsRequired) == (right.TournamentCount >= TournamentsRequired)
+        && left.Points == right.Points
+        && left.QualifiedToState == right.QualifiedToState
+        && left.Grade == right.Grade;
+
+    private static int TieSize(IReadOnlyList<WorkingIndividual> rows, WorkingIndividual row) =>
+        rows.Count(item => SamePrimaryKey(item, row));
+
+    // Negative when left won, positive when right won, and zero when head-to-head does not decide the tie.
+    private static int CompareHeadToHead(
+        WorkingIndividual left,
+        WorkingIndividual right,
+        int groupSize,
+        HashSet<(string Winner, string Loser)> headToHead)
+    {
+        if (groupSize != 2)
+        {
+            return 0;
+        }
+
+        var leftWon = headToHead.Contains((left.StudentId, right.StudentId));
+        var rightWon = headToHead.Contains((right.StudentId, left.StudentId));
+        return leftWon == rightWon ? 0 : leftWon ? -1 : 1;
+    }
 
     private static int CompareRest(
         WorkingIndividual left,
@@ -178,33 +205,126 @@ public static class StandingsCalculator
         int groupSize,
         HashSet<(string Winner, string Loser)> headToHead)
     {
-        if (groupSize == 2)
+        var decided = CompareHeadToHead(left, right, groupSize, headToHead);
+        return decided != 0 ? decided : CompareAward(left, right);
+    }
+
+    private static void ApplyAwardNotes(
+        List<WorkingIndividual> awardOrder,
+        HashSet<(string Winner, string Loser)> headToHead)
+    {
+        var index = 0;
+        while (index < awardOrder.Count)
         {
-            if (headToHead.Contains((left.StudentId, right.StudentId)))
+            var end = index + 1;
+            while (end < awardOrder.Count && awardOrder[end].Points == awardOrder[index].Points)
             {
-                return -1;
+                end++;
             }
 
-            if (headToHead.Contains((right.StudentId, left.StudentId)))
+            if (end - index > 1)
             {
-                return 1;
+                var group = awardOrder.GetRange(index, end - index);
+                var clusterStart = 0;
+                while (clusterStart < group.Count)
+                {
+                    var clusterEnd = clusterStart + 1;
+                    while (clusterEnd < group.Count && group[clusterEnd].AwardRank == group[clusterStart].AwardRank)
+                    {
+                        clusterEnd++;
+                    }
+
+                    var note = ClusterNote(group, clusterStart, clusterEnd, headToHead);
+                    for (var groupIndex = clusterStart; groupIndex < clusterEnd; groupIndex++)
+                    {
+                        group[groupIndex].AwardNote = note;
+                    }
+
+                    clusterStart = clusterEnd;
+                }
             }
+
+            index = end;
+        }
+    }
+
+    private static string ClusterNote(
+        IReadOnlyList<WorkingIndividual> group,
+        int start,
+        int end,
+        HashSet<(string Winner, string Loser)> headToHead)
+    {
+        var row = group[start];
+        var compared = start > 0 ? group[start - 1] : end < group.Count ? group[end] : null;
+        return compared is null ? AveragePlaceNote(row) : Difference(row, compared, group, headToHead);
+    }
+
+    private static string Difference(
+        WorkingIndividual row,
+        WorkingIndividual other,
+        IReadOnlyList<WorkingIndividual> group,
+        HashSet<(string Winner, string Loser)> headToHead)
+    {
+        if (row.QualifiedToState != other.QualifiedToState)
+        {
+            return row.QualifiedToState ? "State qualifier" : "No state qualification";
         }
 
-        return CompareAward(left, right);
+        if (row.Grade != other.Grade)
+        {
+            return row.Grade is int year ? "Class of " + year : "Graduation year not recorded";
+        }
+
+        var decided = CompareHeadToHead(row, other, TieSize(group, row), headToHead);
+        if (decided != 0)
+        {
+            return decided < 0 ? "Won head-to-head" : "Lost head-to-head";
+        }
+
+        if (row.TournamentCount != other.TournamentCount)
+        {
+            return row.TournamentCount + " in-state tournaments";
+        }
+
+        return AveragePlaceNote(row);
     }
+
+    private static int? GraduationYear(IEnumerable<int?> values)
+    {
+        var years = values.Where(value => value is >= 2020 and <= 2040).Select(value => value!.Value).ToList();
+        return years.Count == 0 ? null : years.Min();
+    }
+
+    private static double AverageFinish(IReadOnlyList<Appearance> kept)
+    {
+        if (kept.Count == 0)
+        {
+            return 0;
+        }
+
+        var sum = 0;
+        foreach (var appearance in kept)
+        {
+            sum += appearance.Place;
+        }
+
+        return Math.Round(sum / (double)kept.Count, 3, MidpointRounding.AwayFromZero);
+    }
+
+    private static string AveragePlaceNote(WorkingIndividual row) =>
+        "Average place " + row.AveragePlace.ToString("0.###", CultureInfo.InvariantCulture);
 
     private static bool FullyTied(
         WorkingIndividual left,
         WorkingIndividual right,
+        int groupSize,
         HashSet<(string Winner, string Loser)> headToHead) =>
         left.Points == right.Points
         && left.QualifiedToState == right.QualifiedToState
         && left.Grade == right.Grade
         && left.TournamentCount == right.TournamentCount
         && Math.Abs(left.AveragePlace - right.AveragePlace) < 0.0001
-        && !headToHead.Contains((left.StudentId, right.StudentId))
-        && !headToHead.Contains((right.StudentId, left.StudentId));
+        && CompareHeadToHead(left, right, groupSize, headToHead) == 0;
 
     private static int CompareAward(WorkingIndividual left, WorkingIndividual right)
     {
@@ -394,6 +514,7 @@ public static class StandingsCalculator
         public int? Grade { get; set; }
         public double AveragePlace { get; set; }
         public int? AwardRank { get; set; }
+        public string? AwardNote { get; set; }
         public List<PointLine> Lines { get; set; } = new();
 
         public IndividualStanding ToStanding() => new(
@@ -409,7 +530,8 @@ public static class StandingsCalculator
             Grade,
             AveragePlace,
             AwardRank,
-            Lines);
+            Lines,
+            AwardNote);
     }
 
     private sealed class WorkingTeam
